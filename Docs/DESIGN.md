@@ -211,3 +211,34 @@ Avoid:
 - role permissions represented only visually,
 - public exposure of private data,
 - adding screens solely because a design generator produced them.
+
+## UI Reference Image Policy
+
+The images stored under `Docs/UI/` are authoritative visual references
+for layout, hierarchy, spacing, component structure, typography,
+interaction patterns, and visual presentation.
+
+However, text, technologies, integrations, blockchain networks,
+storage systems, protocols, or features visually represented in the
+reference images are NOT automatically part of the product scope.
+
+The implementation MUST follow the locked project architecture,
+PRD, RULES.md, SCOPE_GUARD.md, and technical specifications.
+
+For example, if a reference image displays:
+
+- IPFS
+- Sepolia
+- Etherscan
+- W3C Verifiable Credentials
+- Zero-Knowledge Proofs
+- ERC standards
+- Cloud storage
+
+these must NOT be implemented unless they are explicitly approved
+by the project's locked documentation or by human instruction.
+
+The UI should reproduce the intended user experience using the
+actual CertiChain architecture.
+
+Reference images are visual specifications, not technology specifications.

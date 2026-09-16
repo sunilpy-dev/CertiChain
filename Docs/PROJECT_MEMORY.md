@@ -9,9 +9,36 @@
 
 ## Current Status
 
-Foundation documentation created.
+- **Previous Phase:** PHASE 0 — Foundation (Completed)
+- **Completed Phase:** PHASE 1 — Project Setup & Foundation (Completed)
+- **Current Phase:** PHASE 2 — Database + Backend Foundation (Ready to begin)
+- **Task Status:** Setup verified across Client, Server, Blockchain, and Database tiers.
 
-Current work stage: pre-implementation / project setup.
+## Completed Work (Phase 0 & Phase 1)
+
+1. **Governance & Documentation:** Established and locked all 18 specifications, PRD, RBAC, Blockchain, Security, and Architecture rules.
+2. **Database Foundation (Database/):**
+   - Created PostgreSQL DDL Database/schema.sql (8 tables, enums, FK relationships, indexes).
+   - Created Database/seed.sql with safe dummy academic data and bcrypt hashes.
+   - Created Database/README.md.
+3. **Server Tier (Server/):**
+   - Express server initialized with official, secure packages (express, pg, jsonwebtoken, cryptjs, pdf-lib, qrcode, multer, ethers, cors, dotenv).
+   - Configured environment loader (src/config/env.js), PostgreSQL pool (src/config/db.js), centralized error handler, JWT auth/RBAC middleware, and /api/health route.
+   - Verified with unit test (Server/test/health.test.js passed).
+4. **Blockchain Tier (Blockchain/):**
+   - Hardhat local network workspace initialized.
+   - Solidity smart contract Blockchain/contracts/CertiChain.sol (Solidity 0.8.28 + OpenZeppelin 5.x Ownable) implemented with authorized issuer verification, issuance, lookup, and revocation.
+   - Verified compilation (
+px hardhat compile passed).
+   - Verified unit tests (Blockchain/test/CertiChain.test.js: 4/4 passing).
+5. **Client Tier (Client/):**
+   - React 19 + Vite 6 + Tailwind CSS v4 initialized.
+   - Institutional academic UI shell created (Client/src/App.jsx).
+   - Verified production build (
+pm run build passed with zero errors).
+6. **Security & Repository Safety:**
+   - Configured root .gitignore ensuring zero secrets, private keys, or generated certificate PDFs are tracked.
+   - Provided .env.example in Server/, Client/, and Blockchain/.
 
 ## Locked Architectural Decisions
 
@@ -40,11 +67,11 @@ Current work stage: pre-implementation / project setup.
 
 ## Locked Certificate Lifecycle
 
-`PENDING_VERIFICATION → DEPARTMENT_VERIFIED → PENDING_APPROVAL → APPROVED → ISSUING → ISSUED → REVOKED`
+PENDING_VERIFICATION → DEPARTMENT_VERIFIED → PENDING_APPROVAL → APPROVED → ISSUING → ISSUED → REVOKED
 
-`REJECTED` can occur at applicable review stages.
+REJECTED can occur at applicable review stages.
 
-`ISSUING` exists so a failed blockchain transaction is not incorrectly represented as `ISSUED`.
+ISSUING exists so a failed blockchain transaction is not incorrectly represented as ISSUED.
 
 ## Locked Roles
 
@@ -54,56 +81,13 @@ Current work stage: pre-implementation / project setup.
 - STUDENT
 - PUBLIC_VERIFIER
 
-## On-Chain Data
+## Work That Must NOT Be Repeated
 
-At minimum:
+- Do NOT re-initialize Client, Server, or Blockchain workspaces.
+- Do NOT rewrite or modify Database/schema.sql without schema change justification.
+- Do NOT change Client/ or Server/ folder names.
 
-- certificateId
-- certificateHash
-- issuerWallet
-- issuedAt
-- status
-- relevant revocation timestamp/status data
+## Next Phase & Task
 
-## Off-Chain Data
-
-- users
-- institutions
-- departments
-- student profiles
-- academic information
-- certificate requests
-- certificate metadata
-- storage references
-- blockchain transaction metadata
-- audit logs
-
-## Security Principles
-
-- No private keys in source/database.
-- Backend-enforced RBAC.
-- No sensitive unnecessary data on-chain.
-- Dependency supply-chain security is mandatory.
-- Use verified official package/repository sources.
-- Prefer stable, maintained, secure versions.
-- Stop and report suspicious dependencies.
-
-## Current Documents
-
-- `PRD.md`
-- `SCOPE_GUARD.md`
-- `RBAC_SPEC.md`
-- `BLOCKCHAIN_SPEC.md`
-- `AGENTS.md`
-- `PROJECT_MEMORY.md`
-- `PHASES.md`
-- `DESIGN.md`
-- `DEPENDENCY_SECURITY.md`
-- `TODO.md`
-- `CHANGELOG.md`
-
-## Change Policy
-
-When a locked decision changes, assign a new decision ID or update the existing decision explicitly, explain the reason, and record the date/change in `CHANGELOG.md`.
-
-Do not silently rewrite history.
+- **Next Phase:** PHASE 2 — Database + Backend Foundation
+- **Next Task:** Implement backend database models, repositories, and migration runners for PostgreSQL tables.

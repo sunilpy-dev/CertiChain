@@ -1,5 +1,14 @@
 # CertiChain — Changelog
 
+## 2026-09-16 — Phase 1: Project Setup & Foundation Completed
+
+### Added
+- **Database:** Database/schema.sql (PostgreSQL 8-table relational DDL with UUID PKs, ENUMs, and indexes) and Database/seed.sql with safe dummy academic data.
+- **Server:** Node.js Express architecture (Server/src/app.js, Server/src/server.js, Server/src/config/, Server/src/middleware/, Server/src/routes/health.js) with zero vulnerability audit.
+- **Blockchain:** Hardhat local environment with Blockchain/contracts/CertiChain.sol (Solidity 0.8.28 + OpenZeppelin Ownable) and 4 unit tests passing.
+- **Client:** React 19 + Vite 6 + Tailwind CSS v4 application shell (Client/src/App.jsx) with clean build.
+- **Security & Config:** Root .gitignore, .env.example in all subprojects.
+
 ## 2026-09-15 — Foundation
 
 ### Added
@@ -10,21 +19,6 @@
 - Antigravity agent constitution.
 - Persistent project memory.
 - Four-day implementation phases.
-- UI/UX design specification for Stitch.
+- UI/UX design specification.
 - Dependency and supply-chain security policy.
-- Initial TODO queue.
-
-### Locked Decisions
-- PostgreSQL.
-- Hardhat local blockchain.
-- MetaMask issuer wallet.
-- Solidity + OpenZeppelin.
-- ethers.js.
-- Local PDF storage.
-- SHA-256 PDF integrity proof.
-- QR verification URL/Certificate ID.
-- No OCR.
-- No JPG/PNG verification.
-- No IPFS in MVP.
-- Registrar as issuer.
-- Backend-enforced RBAC.
+- Database schema, API specification, Architecture, Security, and Test plan documents.

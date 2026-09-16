@@ -1,0 +1,218 @@
+-- =============================================================================
+-- CertiChain — PostgreSQL Database Schema
+-- Version: 1.0 (Locked MVP Specification)
+-- =============================================================================
+
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- Enum Types
+DO $ BEGIN
+    CREATE TYPE user_role AS ENUM (
+        'PLATFORM_ADMIN',
+        'INSTITUTION_ADMIN',
+        'DEPARTMENT_OFFICER',
+        'STUDENT'
+    );
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $;
+
+DO $ BEGIN
+    CREATE TYPE request_status AS ENUM (
+        'PENDING_VERIFICATION',
+        'DEPARTMENT_VERIFIED',
+        'PENDING_APPROVAL',
+        'APPROVED',
+        'ISSUING',
+        'ISSUED',
+        'REJECTED',
+        'REVOKED'
+    );
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $;
+
+DO $ BEGIN
+    CREATE TYPE certificate_status AS ENUM (
+        'APPROVED',
+        'ISSUING',
+        'ISSUED',
+        'REVOKED'
+    );
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $;
+
+DO $ BEGIN
+    CREATE TYPE tx_type AS ENUM (
+        'ISSUE',
+        'REVOKE'
+    );
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $;
+
+DO $ BEGIN
+    CREATE TYPE tx_status AS ENUM (
+        'PENDING',
+        'CONFIRMED',
+        'FAILED'
+    );
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $;
+
+-- 1. institutions
+CREATE TABLE IF NOT EXISTS institutions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(255) NOT NULL,
+    code VARCHAR(50) UNIQUE NOT NULL,
+    address TEXT,
+    wallet_address VARCHAR(42) UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. departments
+CREATE TABLE IF NOT EXISTS departments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    institution_id UUID NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_institution_dept_code UNIQUE (institution_id, code)
+);
+
+-- 3. users
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    institution_id UUID REFERENCES institutions(id) ON DELETE SET NULL,
+    department_id UUID REFERENCES departments(id) ON DELETE SET NULL,
+    role user_role NOT NULL,
+    full_name VARCHAR(255) NOT NULL,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 4. student_profiles
+CREATE TABLE IF NOT EXISTS student_profiles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    institution_id UUID NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    roll_number VARCHAR(100) NOT NULL,
+    course VARCHAR(255) NOT NULL,
+    department_id UUID REFERENCES departments(id) ON DELETE SET NULL,
+    admission_year SMALLINT,
+    graduation_year SMALLINT,
+    cgpa NUMERIC(4,2),
+    grade VARCHAR(20),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_institution_roll_number UNIQUE (institution_id, roll_number)
+);
+
+-- Forward declaration / placeholder for circular FK
+CREATE TABLE IF NOT EXISTS certificates (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    certificate_id VARCHAR(100) UNIQUE NOT NULL,
+    request_id UUID UNIQUE,
+    institution_id UUID NOT NULL REFERENCES institutions(id) ON DELETE RESTRICT,
+    student_id UUID NOT NULL REFERENCES student_profiles(id) ON DELETE RESTRICT,
+    certificate_type VARCHAR(100) NOT NULL,
+    student_name_snapshot VARCHAR(255) NOT NULL,
+    roll_number_snapshot VARCHAR(100) NOT NULL,
+    course_snapshot VARCHAR(255) NOT NULL,
+    department_snapshot VARCHAR(255) NOT NULL,
+    graduation_year_snapshot SMALLINT,
+    cgpa_snapshot NUMERIC(4,2),
+    grade_snapshot VARCHAR(20),
+    issuing_authority VARCHAR(255) NOT NULL,
+    issue_date DATE,
+    status certificate_status NOT NULL DEFAULT 'APPROVED',
+    storage_key VARCHAR(500),
+    mime_type VARCHAR(100) DEFAULT 'application/pdf',
+    file_size_bytes BIGINT,
+    certificate_hash CHAR(64),
+    issued_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    revocation_reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 5. certificate_requests
+CREATE TABLE IF NOT EXISTS certificate_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    certificate_id UUID REFERENCES certificates(id) ON DELETE SET NULL,
+    student_id UUID NOT NULL REFERENCES student_profiles(id) ON DELETE CASCADE,
+    department_id UUID NOT NULL REFERENCES departments(id) ON DELETE RESTRICT,
+    requested_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    status request_status NOT NULL DEFAULT 'PENDING_VERIFICATION',
+    request_reason TEXT,
+    rejection_reason TEXT,
+    verified_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    verified_at TIMESTAMPTZ,
+    approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Add foreign key constraint from certificates to certificate_requests if not already present
+DO $ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'fk_certificates_request_id'
+    ) THEN
+        ALTER TABLE certificates
+        ADD CONSTRAINT fk_certificates_request_id
+        FOREIGN KEY (request_id) REFERENCES certificate_requests(id) ON DELETE SET NULL;
+    END IF;
+END $;
+
+-- 6. blockchain_transactions
+CREATE TABLE IF NOT EXISTS blockchain_transactions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    certificate_id UUID NOT NULL REFERENCES certificates(id) ON DELETE CASCADE,
+    tx_type tx_type NOT NULL,
+    transaction_hash VARCHAR(100) UNIQUE NOT NULL,
+    wallet_address VARCHAR(42) NOT NULL,
+    block_number BIGINT,
+    confirmations INTEGER DEFAULT 0,
+    status tx_status NOT NULL DEFAULT 'PENDING',
+    error_message TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    confirmed_at TIMESTAMPTZ
+);
+
+-- 7. audit_logs
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    institution_id UUID REFERENCES institutions(id) ON DELETE SET NULL,
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(100) NOT NULL,
+    entity_id UUID,
+    metadata JSONB,
+    ip_address INET,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Indexes
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_institutions_code ON institutions(code);
+CREATE INDEX IF NOT EXISTS idx_departments_institution_code ON departments(institution_id, code);
+CREATE INDEX IF NOT EXISTS idx_student_profiles_roll ON student_profiles(institution_id, roll_number);
+CREATE INDEX IF NOT EXISTS idx_certificates_cert_id ON certificates(certificate_id);
+CREATE INDEX IF NOT EXISTS idx_certificates_cert_hash ON certificates(certificate_hash);
+CREATE INDEX IF NOT EXISTS idx_certificates_status ON certificates(status);
+CREATE INDEX IF NOT EXISTS idx_cert_requests_status ON certificate_requests(status);
+CREATE INDEX IF NOT EXISTS idx_cert_requests_student_id ON certificate_requests(student_id);
+CREATE INDEX IF NOT EXISTS idx_blockchain_tx_hash ON blockchain_transactions(transaction_hash);
+CREATE INDEX IF NOT EXISTS idx_blockchain_tx_cert_id ON blockchain_transactions(certificate_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
