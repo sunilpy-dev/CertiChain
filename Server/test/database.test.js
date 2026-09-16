@@ -1,5 +1,6 @@
 ﻿const test = require('node:test');
 const assert = require('node:assert');
+const crypto = require('crypto');
 const {
   institutionRepository,
   departmentRepository,
@@ -32,7 +33,8 @@ test('Database Repositories — Baseline Integration Test Suite', async (t) => {
     const registrar = await userRepository.findByEmail('registrar@nit.local');
     assert.ok(registrar, 'Registrar user should exist');
     assert.strictEqual(registrar.role, 'INSTITUTION_ADMIN');
-    assert.ok(registrar.password_hash.startsWith('$2a$'), 'Password must be stored as a bcrypt hash');
+    const isBcrypt = registrar.password_hash.startsWith('$2a$') || registrar.password_hash.startsWith('$2b$');
+    assert.ok(isBcrypt, 'Password must be stored as a bcrypt hash');
   });
 
   await t.test('4. studentProfileRepository should find seeded student by roll number', async () => {
@@ -68,8 +70,8 @@ test('Database Repositories — Baseline Integration Test Suite', async (t) => {
     const inst = await institutionRepository.findByCode('NIT-001');
     const student = await studentProfileRepository.findByRollNumber(inst.id, '2022-CSE-042');
 
-    const testCertId = `CERT-2026-TEST-${Date.now().toString().slice(-4)}`;
-    const testHash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+    const testCertId = `CERT-2026-TEST-${crypto.randomBytes(4).toString('hex')}`;
+    const testHash = crypto.randomBytes(32).toString('hex');
 
     const cert = await certificateRepository.create({
       certificate_id: testCertId,
@@ -101,7 +103,7 @@ test('Database Repositories — Baseline Integration Test Suite', async (t) => {
     const inst = await institutionRepository.findByCode('NIT-001');
     const student = await studentProfileRepository.findByRollNumber(inst.id, '2022-CSE-042');
 
-    const testCertId = `CERT-TX-TEST-${Date.now().toString().slice(-4)}`;
+    const testCertId = `CERT-TX-TEST-${crypto.randomBytes(4).toString('hex')}`;
     const cert = await certificateRepository.create({
       certificate_id: testCertId,
       institution_id: inst.id,
@@ -115,7 +117,7 @@ test('Database Repositories — Baseline Integration Test Suite', async (t) => {
       status: 'APPROVED'
     });
 
-    const txHash = `0x${'a'.repeat(64)}`;
+    const txHash = `0x${crypto.randomBytes(32).toString('hex')}`;
     const tx = await blockchainTransactionRepository.create({
       certificate_id: cert.id,
       tx_type: 'ISSUE',

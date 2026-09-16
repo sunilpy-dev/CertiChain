@@ -9,10 +9,10 @@
 
 ## Current Status
 
-- **Previous Phase:** PHASE 1 — Project Setup & Foundation (Completed)
-- **Completed Phase:** PHASE 2 — Database + Backend Foundation (Completed)
-- **Current Phase:** PHASE 3 — Authentication + RBAC (Ready to begin)
-- **Task Status:** Database schema initialized in PostgreSQL, seed data populated, 8 repository models implemented with parameterized queries, health & integration tests 100% passing.
+- **Previous Phase:** PHASE 2 — Database + Backend Foundation (Completed, Tag v0.2.0)
+- **Completed Phase:** PHASE 3 — Authentication + RBAC (Completed & Verified)
+- **Current Phase:** PHASE 4 — Certificate Request Workflow (Ready to begin)
+- **Task Status:** Complete backend Authentication & Role-Based Access Control layer implemented with bcryptjs password hashing, JWT token service, `/api/auth/register`, `/api/auth/login`, `/api/auth/me`, active account verification, role authorization, and cross-tenant boundary isolation.
 
 ## Completed Work
 
@@ -26,24 +26,30 @@
 - Configured root `.gitignore` and `.env.example` templates.
 
 ### Phase 2 — Database + Backend Foundation
-1. **PostgreSQL Database Initialized:**
-   - Applied `Database/schema.sql` creating 8 core relational tables (`institutions`, `departments`, `users`, `student_profiles`, `certificates`, `certificate_requests`, `blockchain_transactions`, `audit_logs`), ENUM types, UUID PKs, foreign-key relationships, and indexes.
-   - Populated initial development seed data (`Database/seed.sql`) containing institution, 3 departments, and 4 role accounts with bcrypt password hashes.
-   - Created database initialization script `Server/src/scripts/initDb.js` and verification utility `Server/src/scripts/verifyDb.js`.
-2. **Backend Repository Layer (`Server/src/repositories/`):**
-   - `institutionRepository`: CRUD and lookup by code/id.
-   - `departmentRepository`: CRUD and lookup by institution/code.
-   - `userRepository`: CRUD and lookup by email/institution.
-   - `studentProfileRepository`: CRUD and student lookup by user_id/roll_number.
-   - `certificateRequestRepository`: Request management and role-scoped query methods.
-   - `certificateRepository`: Certificate metadata, snapshot storage, hash lookup, and status update.
-   - `blockchainTransactionRepository`: On-chain transaction status tracking and confirmation storage.
-   - `auditLogRepository`: System and user action audit logging.
-3. **Verification & Tests:**
-   - Automated test suite `Server/test/database.test.js` executed 8 comprehensive repository integration tests (all passed).
-   - `/api/health` test updated and verified `database: "connected"` (passed).
-   - Smart contract tests `Blockchain/test/CertiChain.test.js` verified (4/4 passed).
-   - Frontend build `Client/` verified (`vite build` succeeded with zero errors).
+- Initialized active PostgreSQL database (`certichain`) with 8 tables (`institutions`, `departments`, `users`, `student_profiles`, `certificates`, `certificate_requests`, `blockchain_transactions`, `audit_logs`).
+- Implemented 8 backend database repository models (`Server/src/repositories/`) using parameterized SQL queries with `pg`.
+- Populated safe dummy academic seed data (`Database/seed.sql`).
+
+### Phase 3 — Authentication + RBAC
+1. **Authentication Service (`Server/src/services/authService.js`):**
+   - Password hashing and verification using `bcryptjs` (salt rounds: 10).
+   - JWT generation & verification using `jsonwebtoken` with structured claims (`id`, `email`, `role`, `institutionId`, `departmentId`).
+   - Secure registration logic restricting public self-registration to `STUDENT` accounts only and blocking arbitrary privilege escalation.
+   - Secure login logic with constant-time/generic error messages preventing user enumeration.
+   - Safe profile extraction (`getMe`) ensuring `password_hash` is never exposed.
+2. **Authentication & RBAC Middleware (`Server/src/middleware/auth.js`):**
+   - `authenticate`: Extracts Bearer token, verifies signature & expiration, and verifies user is active in PostgreSQL.
+   - `authorize(allowedRoles)`: Enforces role permissions across `PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, and `STUDENT`.
+   - `requireInstitutionScope`: Enforces institutional boundary isolation, preventing cross-institution data access.
+   - `requireDepartmentScope`: Enforces departmental boundary isolation, isolating Department Officers to assigned departments.
+3. **Authentication Endpoints (`Server/src/routes/auth.js` & `Server/src/controllers/authController.js`):**
+   - `POST /api/auth/register` (201 Created on success, 400 Validation Error, 403 Forbidden for privileged roles, 409 Conflict on duplicate email).
+   - `POST /api/auth/login` (200 OK with token and safe user payload, 401 on invalid credentials or inactive account).
+   - `GET /api/auth/me` (200 OK with safe user profile).
+4. **Testing Suite:**
+   - `Server/test/auth.test.js`: 11 integration tests covering registration, login, token verification, and security controls.
+   - `Server/test/rbac.test.js`: 10 integration tests covering all 4 roles and institutional/departmental boundary isolation.
+   - Total Server tests passing: 33 / 33. Smart contract tests: 4 / 4. Client build: passing.
 
 ## Locked Architectural Decisions
 
@@ -86,11 +92,11 @@
 
 ## Work That Must NOT Be Repeated
 
-- Do NOT re-create database tables or drop tables.
-- Do NOT re-initialize repository models in `Server/src/repositories/`.
-- Do NOT alter the database schema without documented requirement.
+- Do NOT re-implement authentication endpoints (`/api/auth/register`, `/api/auth/login`, `/api/auth/me`).
+- Do NOT rewrite password verification or JWT signing logic.
+- Do NOT weaken RBAC role and multi-tenant boundary checks.
 
 ## Next Phase & Task
 
-- **Next Phase:** PHASE 3 — Authentication + RBAC
-- **Next Task:** Implement user registration/login endpoints, JWT token generation/validation service, password verification with bcrypt, and role authorization middlewares.
+- **Next Phase:** PHASE 4 — Certificate Request Workflow
+- **Next Task:** Implement student certificate request submission (`POST /api/certificate-requests`), list requests by role (`GET /api/certificate-requests`), department officer eligibility review (`POST /api/certificate-requests/:id/verify`), registrar approval/rejection (`POST /api/certificate-requests/:id/approve`), and status transitions.

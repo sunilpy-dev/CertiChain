@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-**PHASE 3 — Authentication + RBAC**
+**PHASE 4 — Certificate Request Workflow**
 
 ## Completed
 
@@ -25,20 +25,27 @@
 - [x] Apply `Database/schema.sql` (8 relational tables, enums, FKs, indexes).
 - [x] Populate safe development seed data (`Database/seed.sql`).
 - [x] Implement backend database repository layer with parameterized SQL queries (`Server/src/repositories/`).
-- [x] Implement database initialization and verification scripts (`Server/src/scripts/`).
-- [x] Verify database health endpoint (`database: "connected"`) and repository integration tests (10/10 tests passed).
+- [x] Verify database health endpoint (`database: "connected"`) and repository integration tests.
 
-## Next (Phase 3 — Authentication + RBAC)
+### PHASE 3 — Authentication + RBAC
+- [x] Implement password verification / hashing utility using `bcryptjs`.
+- [x] Implement JWT token signing and verification service.
+- [x] Implement `/api/auth/register`, `/api/auth/login`, and `/api/auth/me` endpoints.
+- [x] Implement RBAC middleware verifying roles (`PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, `STUDENT`) and institution/department boundary isolation.
+- [x] Write automated authentication and RBAC integration tests (33/33 tests passing).
 
-- [ ] Implement password verification / hashing utility using `bcryptjs`.
-- [ ] Implement JWT token generation & safe payload decoding service.
-- [ ] Implement `/api/auth/register`, `/api/auth/login`, and `/api/auth/me` endpoints.
-- [ ] Implement RBAC middleware verifying roles (`PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, `STUDENT`) and institution/department ownership boundaries.
-- [ ] Write automated authentication and RBAC integration tests.
+## Next (Phase 4 — Certificate Request Workflow)
+
+- [ ] Implement student certificate request endpoint (`POST /api/certificate-requests`).
+- [ ] Implement role-based request queries (`GET /api/certificate-requests`, `GET /api/certificate-requests/:id`).
+- [ ] Implement department review & verification endpoint (`POST /api/certificate-requests/:id/verify`).
+- [ ] Implement request rejection endpoints (`POST /api/certificate-requests/:id/reject`).
+- [ ] Implement registrar review & approval endpoint (`POST /api/certificate-requests/:id/approve`).
+- [ ] Enforce valid state transitions (`PENDING_VERIFICATION` → `DEPARTMENT_VERIFIED` → `APPROVED` / `REJECTED`).
+- [ ] Log audit records for all workflow state transitions.
 
 ## Later Phases
 
-- [ ] PHASE 4: Certificate Request Workflow
 - [ ] PHASE 5: Certificate Generation (pdf-lib) + QR
 - [ ] PHASE 6: Smart Contract Deployment & Verification
 - [ ] PHASE 7: Blockchain Issuance Integration
