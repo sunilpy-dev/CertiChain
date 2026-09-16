@@ -1,5 +1,5 @@
-﻿const errorHandler = (err, req, res, next) => {
-  const statusCode = err.statusCode || (res.statusCode !== 200 ? res.statusCode : 500);
+const errorHandler = (err, req, res, next) => {
+  const statusCode = err.statusCode || err.status || (res.statusCode !== 200 ? res.statusCode : 500);
   const errorCode = err.code || 'INTERNAL_SERVER_ERROR';
 
   if (process.env.NODE_ENV !== 'test') {

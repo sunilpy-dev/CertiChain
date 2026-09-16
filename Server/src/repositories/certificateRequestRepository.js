@@ -1,10 +1,10 @@
-﻿const db = require('../config/db');
+const db = require('../config/db');
 
 const certificateRequestRepository = {
   async findById(id) {
     const query = `
       SELECT cr.*, 
-             sp.roll_number, sp.course, sp.cgpa, sp.grade,
+             sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name, d.code AS department_code,
              i.name AS institution_name,
@@ -41,7 +41,7 @@ const certificateRequestRepository = {
   async findByDepartmentId(departmentId, status = null) {
     let query = `
       SELECT cr.*, 
-             sp.roll_number, sp.course, sp.cgpa, sp.grade,
+             sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name
       FROM certificate_requests cr
@@ -64,7 +64,7 @@ const certificateRequestRepository = {
   async findByInstitutionId(institutionId, status = null) {
     let query = `
       SELECT cr.*, 
-             sp.roll_number, sp.course, sp.cgpa, sp.grade,
+             sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name
       FROM certificate_requests cr

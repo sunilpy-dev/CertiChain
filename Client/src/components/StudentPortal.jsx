@@ -1,0 +1,592 @@
+import React, { useState, useEffect } from 'react';
+import { api } from '../services/api';
+import { StatusBadge } from './StatusBadge';
+import {
+  GraduationCap,
+  Award,
+  Send,
+  FileText,
+  AlertCircle,
+  Clock,
+  CheckCircle2,
+  RefreshCw,
+  Building,
+  ShieldCheck,
+  Calendar,
+  Lock,
+  User,
+  Hash,
+  BookOpen,
+  ArrowRight,
+  Plus,
+} from 'lucide-react';
+
+export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) => {
+  const [profile, setProfile] = useState(null);
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [requestReason, setRequestReason] = useState('');
+  const [showModal, setShowModal] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+
+  const fetchData = async () => {
+    setLoading(true);
+    try {
+      const [profileRes, requestsRes] = await Promise.all([
+        api.getStudentProfile().catch(() => null),
+        api.listCertificateRequests().catch(() => ({ requests: [] })),
+      ]);
+
+      if (profileRes?.profile) {
+        setProfile(profileRes.profile);
+      }
+      setRequests(requestsRes?.requests || []);
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const handleCreateRequest = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setFeedback(null);
+
+    try {
+      await api.createCertificateRequest({
+        request_reason: requestReason,
+        certificate_type: 'BE_DEGREE',
+      });
+      setRequestReason('');
+      setShowModal(false);
+      setFeedback({
+        type: 'success',
+        message: 'Certificate request submitted successfully! Your department will evaluate your academic eligibility.',
+      });
+      fetchData();
+      if (onSelectTab) {
+        onSelectTab('requests');
+      }
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading && !profile) {
+    return (
+      <div className="py-20 text-center text-slate-500">
+        <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-[#0B192C]" />
+        <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+          Loading Academic Records...
+        </p>
+      </div>
+    );
+  }
+
+  const latestRequest = requests.length > 0 ? requests[0] : null;
+
+  return (
+    <div className="space-y-6 sm:space-y-8">
+      {/* ======================================================== */}
+      {/* 1. ACADEMIC PORTFOLIO VIEW (currentTab === 'portfolio') */}
+      {/* ======================================================== */}
+      {currentTab === 'portfolio' && (
+        <>
+          {/* Top Banner & Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-slate-200">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                  Student Academic Workspace
+                </span>
+                <span className="text-xs text-slate-400">•</span>
+                <span className="text-xs text-slate-500 truncate max-w-[200px] sm:max-w-none">
+                  {profile?.institutionName || 'National Institute of Technology'}
+                </span>
+              </div>
+              <h1 className="font-serif-academic text-2xl sm:text-3xl font-bold text-[#0B192C] tracking-tight">
+                Academic Portfolio & Records
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Authoritative institutional academic credentials and degree eligibility snapshot.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5 self-start sm:self-auto">
+              <button
+                onClick={fetchData}
+                className="p-2.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 transition-colors bg-white shadow-xs cursor-pointer"
+                title="Refresh portfolio records"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setShowModal(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded transition-colors shadow-xs cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                <span>Request Certificate</span>
+              </button>
+            </div>
+          </div>
+
+          {feedback && (
+            <div
+              className={`p-4 rounded border text-xs flex items-start gap-2.5 shadow-xs ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              )}
+              <span className="leading-relaxed">{feedback.message}</span>
+            </div>
+          )}
+
+          {/* Active Request Status Quick Notification Banner (Clean Single Line) */}
+          {latestRequest && (
+            <div className="bg-slate-50 border border-slate-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-blue-100 text-blue-900 rounded shrink-0">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                    <span>Degree Certificate Request Active</span>
+                    <StatusBadge status={latestRequest.status} />
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Submitted on {new Date(latestRequest.created_at).toLocaleDateString()} • In institutional verification pipeline
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => onSelectTab && onSelectTab('requests')}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B192C] hover:text-[#1E3E62] underline self-start sm:self-auto cursor-pointer"
+              >
+                <span>View Request Lifecycle</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Complete Official Academic Record Card */}
+          {profile && (
+            <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+              {/* Card Header */}
+              <div className="bg-gradient-to-r from-[#0B192C] to-[#1E3E62] text-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-white/10 border border-white/15 rounded text-amber-300 shrink-0">
+                    <GraduationCap className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] uppercase font-bold tracking-wider text-slate-300">
+                      Authoritative Degree Record
+                    </div>
+                    <div className="font-serif-academic text-base sm:text-xl font-bold text-white truncate">
+                      {profile.course}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 text-xs font-semibold">
+                    <Lock className="w-3 h-3 text-emerald-300" />
+                    <span>Institutional Verified</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Complete Academic Information Grid */}
+              <div className="p-5 sm:p-6 space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 text-xs">
+                  {/* Full Name */}
+                  <div className="p-3.5 rounded bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                      <User className="w-3.5 h-3.5" />
+                      <span>Student Full Name</span>
+                    </div>
+                    <div className="text-sm font-bold text-slate-900">{profile.fullName}</div>
+                    <div className="text-[11px] text-slate-500">{profile.email}</div>
+                  </div>
+
+                  {/* University Roll Number */}
+                  <div className="p-3.5 rounded bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                      <Hash className="w-3.5 h-3.5" />
+                      <span>University Roll Number</span>
+                    </div>
+                    <div className="font-mono-crypto text-sm font-bold text-[#0B192C]">
+                      {profile.rollNumber}
+                    </div>
+                    <div className="text-[11px] text-slate-500">{profile.departmentName}</div>
+                  </div>
+
+                  {/* Institution */}
+                  <div className="p-3.5 rounded bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                      <Building className="w-3.5 h-3.5" />
+                      <span>Conferring Institution</span>
+                    </div>
+                    <div className="text-sm font-bold text-slate-900">{profile.institutionName}</div>
+                    <div className="text-[11px] text-slate-500">Autonomous University Registry</div>
+                  </div>
+
+                  {/* Degree Program */}
+                  <div className="p-3.5 rounded bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Curriculum & Program</span>
+                    </div>
+                    <div className="text-sm font-bold text-slate-900">{profile.course}</div>
+                    <div className="text-[11px] text-slate-500">Dept: {profile.departmentName}</div>
+                  </div>
+
+                  {/* Academic Timeline */}
+                  <div className="p-3.5 rounded bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>Degree Cohort Timeline</span>
+                    </div>
+                    <div className="text-sm font-bold text-slate-900">
+                      {profile.admissionYear || 2022} – {profile.graduationYear || 2026}
+                    </div>
+                    <div className="text-[11px] text-slate-500">Conferral Year: {profile.graduationYear || 2026}</div>
+                  </div>
+
+                  {/* Academic Performance */}
+                  <div className="p-3.5 rounded bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                      <Award className="w-3.5 h-3.5" />
+                      <span>Academic Evaluation</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-base font-extrabold text-[#0B192C]">{profile.cgpa} CGPA</span>
+                      {profile.grade && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase bg-amber-100 text-amber-900 border border-amber-300">
+                          {profile.grade}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500">Officially Certified Performance</div>
+                  </div>
+                </div>
+
+                {/* Institutional Security Notice */}
+                <div className="p-3.5 bg-blue-50/60 rounded border border-blue-200 text-xs text-slate-700 flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                  <div className="text-[11px] leading-relaxed">
+                    <span className="font-bold text-[#0B192C]">Authoritative Institutional Data:</span>{' '}
+                    All student academic fields above are verified by the National Institute of Technology and protected from direct mutation. Certificate issuance will permanently snapshot these credentials.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ======================================================== */}
+      {/* 2. CERTIFICATE REQUESTS VIEW (currentTab === 'requests') */}
+      {/* ======================================================== */}
+      {currentTab === 'requests' && (
+        <>
+          {/* Header & Controls */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-slate-200">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                  Certificate Request Lifecycle
+                </span>
+                <span className="text-xs text-slate-400">•</span>
+                <span className="text-xs text-slate-500">
+                  {profile?.departmentName || 'Computer Engineering Department'}
+                </span>
+              </div>
+              <h1 className="font-serif-academic text-2xl sm:text-3xl font-bold text-[#0B192C] tracking-tight">
+                Certificate Requests & Status
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Submit degree certificate requests and track progress through Department Verification and Registrar Approval.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5 self-start sm:self-auto">
+              <button
+                onClick={fetchData}
+                className="p-2.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 transition-colors bg-white shadow-xs cursor-pointer"
+                title="Refresh requests"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setShowModal(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Request</span>
+              </button>
+            </div>
+          </div>
+
+          {feedback && (
+            <div
+              className={`p-4 rounded border text-xs flex items-start gap-2.5 shadow-xs ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              )}
+              <span className="leading-relaxed">{feedback.message}</span>
+            </div>
+          )}
+
+          {/* Submitted Requests List & Tracking Cards */}
+          <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+            <div className="p-4 sm:p-6 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h2 className="font-serif-academic text-lg font-bold text-[#0B192C]">
+                  Request History & Progress Timeline
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Multi-stage institutional approval and academic verification record.
+                </p>
+              </div>
+              <span className="text-xs font-bold px-2.5 py-1 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                {requests.length} {requests.length === 1 ? 'Record' : 'Records'}
+              </span>
+            </div>
+
+            {requests.length === 0 ? (
+              <div className="p-10 sm:p-14 text-center text-slate-500">
+                <FileText className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                <h3 className="text-sm font-bold text-slate-700">No Certificate Requests Active</h3>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                  Submit your degree certificate request to initiate official institutional verification.
+                </p>
+                <button
+                  onClick={() => setShowModal(true)}
+                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Request Degree Certificate
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {requests.map((req) => (
+                  <div key={req.id} className="p-4 sm:p-6 space-y-4">
+                    {/* Header Row */}
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="flex items-start sm:items-center gap-3 min-w-0">
+                        <div className="p-2.5 bg-slate-100 text-[#0B192C] rounded border border-slate-200 shrink-0">
+                          <Award className="w-5 h-5 text-[#0B192C]" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 text-sm truncate">
+                            Bachelor of Engineering Degree Certificate
+                          </div>
+                          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
+                            <span>Submitted on {new Date(req.created_at).toLocaleDateString()}</span>
+                            <span>•</span>
+                            <span>Department: {req.department_name || profile?.departmentName}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 self-start sm:self-auto">
+                        <StatusBadge status={req.status} />
+                      </div>
+                    </div>
+
+                    {/* Request Statement */}
+                    {req.request_reason && (
+                      <div className="bg-slate-50 p-3.5 rounded border border-slate-200 text-xs text-slate-700">
+                        <span className="font-bold text-slate-900">Student Statement: </span>
+                        {req.request_reason}
+                      </div>
+                    )}
+
+                    {/* Rejection Alert */}
+                    {req.status === 'REJECTED' && req.rejection_reason && (
+                      <div className="bg-rose-50 p-3.5 rounded border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold">Evaluation Feedback / Rejection Note: </span>
+                          {req.rejection_reason}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3-Step Milestone Pipeline */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 text-xs">
+                      {/* Milestone 1: Submission */}
+                      <div className="p-3 rounded border border-emerald-200 bg-emerald-50 text-emerald-900 space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>1. Request Submitted</span>
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {new Date(req.created_at).toLocaleString()}
+                        </div>
+                      </div>
+
+                      {/* Milestone 2: Department Review */}
+                      <div
+                        className={`p-3 rounded border space-y-1 ${
+                          req.verified_at
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : req.status === 'REJECTED'
+                            ? 'bg-slate-50 border-slate-200 text-slate-400'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold">
+                          {req.verified_at ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                          )}
+                          <span>2. Department Review</span>
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {req.verified_at
+                            ? `Verified on ${new Date(req.verified_at).toLocaleDateString()}`
+                            : req.status === 'REJECTED'
+                            ? 'Review concluded'
+                            : 'Awaiting Department Officer'}
+                        </div>
+                      </div>
+
+                      {/* Milestone 3: Registrar Approval */}
+                      <div
+                        className={`p-3 rounded border space-y-1 ${
+                          req.approved_at
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold">
+                          {req.approved_at ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <Clock className="w-4 h-4 text-slate-400 shrink-0" />
+                          )}
+                          <span>3. Registrar Approval</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {req.approved_at
+                            ? `Approved on ${new Date(req.approved_at).toLocaleDateString()}`
+                            : req.status === 'DEPARTMENT_VERIFIED'
+                            ? 'In Registrar Queue'
+                            : 'Pending prerequisites'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* New Request Modal */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-slate-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <Award className="w-5 h-5 text-[#0B192C]" />
+                <h3 className="font-serif-academic text-lg font-bold text-[#0B192C]">
+                  Request Degree Certificate
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowModal(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateRequest} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Degree Program
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={profile?.course || 'Bachelor of Engineering in Computer Engineering'}
+                  className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded font-semibold text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Academic Department
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={profile?.departmentName || 'Computer Engineering'}
+                  className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded text-slate-700"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Statement / Purpose of Request <span className="text-slate-400 normal-case">(Optional)</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={requestReason}
+                  onChange={(e) => setRequestReason(e.target.value)}
+                  placeholder="e.g. Completed all coursework, final semester examinations, and capstone project."
+                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Submitting...' : 'Submit Request'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

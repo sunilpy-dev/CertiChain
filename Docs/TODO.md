@@ -1,8 +1,8 @@
-﻿# CertiChain — TODO
+# CertiChain — TODO
 
 ## Current Phase
 
-**PHASE 4 — Certificate Request Workflow**
+**PHASE 5 — Certificate Generation + QR**
 
 ## Completed
 
@@ -34,15 +34,26 @@
 - [x] Implement RBAC middleware verifying roles (`PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, `STUDENT`) and institution/department boundary isolation.
 - [x] Write automated authentication and RBAC integration tests (33/33 tests passing).
 
-## Next (Phase 4 — Certificate Request Workflow)
+### PHASE 4 — Certificate Request Workflow
+- [x] Implement student academic profile retrieval and protect authoritative fields (`GET/PUT /api/students/me`).
+- [x] Implement student certificate request endpoint (`POST /api/certificate-requests`).
+- [x] Implement role-based request queries (`GET /api/certificate-requests`, `GET /api/certificate-requests/:id`).
+- [x] Implement department review & verification endpoint (`POST /api/certificate-requests/:id/verify`).
+- [x] Implement request rejection endpoints with mandatory reasons (`POST /api/certificate-requests/:id/reject`).
+- [x] Implement registrar review & approval endpoint (`POST /api/certificate-requests/:id/approve`).
+- [x] Enforce valid state transitions (`PENDING_VERIFICATION` → `DEPARTMENT_VERIFIED` → `APPROVED` / `REJECTED`).
+- [x] Log audit records for all workflow state transitions (`audit_logs`).
+- [x] Implement responsive frontend dashboards for Student, Department Officer, and Registrar roles.
+- [x] Write automated integration tests covering full lifecycle (26 tests passing, 59 total tests).
 
-- [ ] Implement student certificate request endpoint (`POST /api/certificate-requests`).
-- [ ] Implement role-based request queries (`GET /api/certificate-requests`, `GET /api/certificate-requests/:id`).
-- [ ] Implement department review & verification endpoint (`POST /api/certificate-requests/:id/verify`).
-- [ ] Implement request rejection endpoints (`POST /api/certificate-requests/:id/reject`).
-- [ ] Implement registrar review & approval endpoint (`POST /api/certificate-requests/:id/approve`).
-- [ ] Enforce valid state transitions (`PENDING_VERIFICATION` → `DEPARTMENT_VERIFIED` → `APPROVED` / `REJECTED`).
-- [ ] Log audit records for all workflow state transitions.
+## Next (Phase 5 — Certificate Generation + QR)
+
+- [ ] Implement Certificate ID generation (`CERT-YYYY-NNNNNN`).
+- [ ] Implement standardized PDF certificate generation with `pdf-lib`.
+- [ ] Implement QR code generation embedding verification URL.
+- [ ] Store finalized PDF in controlled local filesystem storage.
+- [ ] Calculate authoritative SHA-256 hash of finalized PDF.
+- [ ] Implement certificate record snapshot creation.
 
 ## Later Phases
 

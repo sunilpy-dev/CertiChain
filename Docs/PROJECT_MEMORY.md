@@ -1,4 +1,4 @@
-﻿# CertiChain — Project Memory
+# CertiChain — Project Memory
 
 ## Project Identity
 
@@ -9,10 +9,10 @@
 
 ## Current Status
 
-- **Previous Phase:** PHASE 2 — Database + Backend Foundation (Completed, Tag v0.2.0)
-- **Completed Phase:** PHASE 3 — Authentication + RBAC (Completed & Verified)
-- **Current Phase:** PHASE 4 — Certificate Request Workflow (Ready to begin)
-- **Task Status:** Complete backend Authentication & Role-Based Access Control layer implemented with bcryptjs password hashing, JWT token service, `/api/auth/register`, `/api/auth/login`, `/api/auth/me`, active account verification, role authorization, and cross-tenant boundary isolation.
+- **Previous Phase:** PHASE 3 — Authentication + RBAC (Completed & Verified)
+- **Completed Phase:** PHASE 4 — Certificate Request Workflow (Completed & Verified)
+- **Current Phase:** PHASE 5 — Certificate Generation + QR (Ready to begin)
+- **Task Status:** Complete Certificate Request Workflow implemented across Backend and Frontend: Student Profile API with academic record immutability (`/api/students/me`), Request Engine (`POST /api/certificate-requests`, `GET /api/certificate-requests`, `GET /api/certificate-requests/:id`), Department Verification (`POST /api/certificate-requests/:id/verify`), Rejection with reason (`POST /api/certificate-requests/:id/reject`), Registrar Approval (`POST /api/certificate-requests/:id/approve`), audit logging, automated test suite (26 new tests, 59 total tests passing), and responsive UI dashboards for Student, Department Officer, and Registrar.
 
 ## Completed Work
 
@@ -50,6 +50,30 @@
    - `Server/test/auth.test.js`: 11 integration tests covering registration, login, token verification, and security controls.
    - `Server/test/rbac.test.js`: 10 integration tests covering all 4 roles and institutional/departmental boundary isolation.
    - Total Server tests passing: 33 / 33. Smart contract tests: 4 / 4. Client build: passing.
+
+### Phase 4 — Certificate Request Workflow
+1. **Student Profile & Academic Record Protection (`Server/src/controllers/studentController.js` & `Server/src/routes/students.js`):**
+   - `GET /api/students/me`: Returns complete academic profile with verified roll number, course, department, institution, CGPA, and grade snapshot.
+   - `PUT /api/students/me`: Strictly enforces institutional data immutability, rejecting attempts to mutate CGPA, grade, graduation year, or roll number with `403 FORBIDDEN_ACADEMIC_MODIFICATION`.
+2. **Certificate Request Lifecycle Engine (`Server/src/services/certificateRequestService.js`, `Server/src/controllers/certificateRequestController.js`, `Server/src/routes/certificateRequests.js`):**
+   - `POST /api/certificate-requests`: Student submits request (Status: `PENDING_VERIFICATION`).
+   - `GET /api/certificate-requests`: Role-aware queries (Student: own requests; Dept Officer: assigned department; Registrar: institution queue; Platform Admin: global).
+   - `GET /api/certificate-requests/:id`: Access-controlled single request detail.
+   - `POST /api/certificate-requests/:id/verify`: Department Officer verifies academic eligibility (`PENDING_VERIFICATION` → `DEPARTMENT_VERIFIED`).
+   - `POST /api/certificate-requests/:id/reject`: Officer or Registrar rejects request with mandatory reason (`REJECTED`).
+   - `POST /api/certificate-requests/:id/approve`: Registrar approves verified request (`DEPARTMENT_VERIFIED` / `PENDING_APPROVAL` → `APPROVED`).
+   - Audit logging for every state transition to `audit_logs` (`CERTIFICATE_REQUESTED`, `CERTIFICATE_REQUEST_VERIFIED`, `CERTIFICATE_REQUEST_REJECTED`, `CERTIFICATE_REQUEST_APPROVED`).
+3. **Automated Integration Tests (`Server/test/certificateRequests.test.js`):**
+   - 26 comprehensive automated tests verifying student submission, profile access, data protection, department verification, registrar approval, rejection reasons, invalid state transitions, and audit trail.
+   - 59 / 59 tests passing across all server suites.
+4. **Frontend Workspaces & UI Refinement (`Client/src/`):**
+   - Implemented dedicated split-screen login page, responsive header, collapsible sidebar, and full-featured portals for Student, Department Officer, and Registrar.
+   - Built dedicated views: `PublicVerificationView.jsx` and `PdfInspectorView.jsx` matching `Docs/UI/DESIGN.md` and Stitch specifications.
+   - Corrected collapsed sidebar state (removed "NAV" label) and wired dynamic view switching across all roles without dead navigation items.
+   - Configured Vite host binding to `0.0.0.0` for multi-device/remote port forwarding.
+5. **Testing Suite:**
+   - Total backend tests passing: 59 / 59 (Auth: 11, RBAC: 10, Repositories: 9, Request Workflow: 29).
+   - Client production build passing (0 errors, 0 warnings).
 
 ## Locked Architectural Decisions
 
