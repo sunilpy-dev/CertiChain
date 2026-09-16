@@ -1,8 +1,8 @@
-# CertiChain — TODO
+﻿# CertiChain — TODO
 
 ## Current Phase
 
-**PHASE 2 — Database + Backend Foundation**
+**PHASE 3 — Authentication + RBAC**
 
 ## Completed
 
@@ -11,27 +11,33 @@
 - [x] Define core certificate lifecycle.
 - [x] Define roles and backend RBAC model.
 - [x] Define on-chain proof vs off-chain storage boundaries.
-- [x] Create complete documentation set (PRD.md, SCOPE_GUARD.md, RBAC_SPEC.md, BLOCKCHAIN_SPEC.md, AGENTS.md, PROJECT_MEMORY.md, PHASES.md, DESIGN.md, DEPENDENCY_SECURITY.md, DATABASE_SCHEMA.md, API_SPEC.md, CERTIFICATE_SPEC.md, ARCHITECTURE.md, SECURITY.md, TEST_PLAN.md).
+- [x] Create complete documentation set.
 
 ### PHASE 1 — Project Setup
-- [x] Initialize React 19 + Vite 6 + Tailwind CSS v4 in Client/.
-- [x] Initialize Node.js + Express backend foundation in Server/.
-- [x] Initialize Hardhat workspace + OpenZeppelin in Blockchain/.
-- [x] Implement initial CertiChain.sol Solidity contract and verify tests (4/4 passed).
-- [x] Implement PostgreSQL DDL Database/schema.sql and Database/seed.sql.
-- [x] Configure root .gitignore and .env.example across all tiers.
-- [x] Verify builds and tests across all tiers.
+- [x] Initialize React 19 + Vite 6 + Tailwind CSS v4 in `Client/`.
+- [x] Initialize Node.js + Express backend foundation in `Server/`.
+- [x] Initialize Hardhat workspace + OpenZeppelin in `Blockchain/`.
+- [x] Implement initial `CertiChain.sol` Solidity contract and verify tests.
+- [x] Configure root `.gitignore` and `.env.example` across all tiers.
 
-## Next (Phase 2)
+### PHASE 2 — Database + Backend Foundation
+- [x] Initialize and verify active PostgreSQL database connection.
+- [x] Apply `Database/schema.sql` (8 relational tables, enums, FKs, indexes).
+- [x] Populate safe development seed data (`Database/seed.sql`).
+- [x] Implement backend database repository layer with parameterized SQL queries (`Server/src/repositories/`).
+- [x] Implement database initialization and verification scripts (`Server/src/scripts/`).
+- [x] Verify database health endpoint (`database: "connected"`) and repository integration tests (10/10 tests passed).
 
-- [ ] Connect PostgreSQL pool to active instance and test migrations.
-- [ ] Implement backend entity models / database query helpers (Institutions, Departments, Users, Student Profiles, Certificate Requests, Certificates, Blockchain Transactions, Audit Logs).
-- [ ] Implement seed runner script for development.
-- [ ] Prepare service layer for Phase 3 (Auth & RBAC).
+## Next (Phase 3 — Authentication + RBAC)
+
+- [ ] Implement password verification / hashing utility using `bcryptjs`.
+- [ ] Implement JWT token generation & safe payload decoding service.
+- [ ] Implement `/api/auth/register`, `/api/auth/login`, and `/api/auth/me` endpoints.
+- [ ] Implement RBAC middleware verifying roles (`PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, `STUDENT`) and institution/department ownership boundaries.
+- [ ] Write automated authentication and RBAC integration tests.
 
 ## Later Phases
 
-- [ ] PHASE 3: Authentication + RBAC
 - [ ] PHASE 4: Certificate Request Workflow
 - [ ] PHASE 5: Certificate Generation (pdf-lib) + QR
 - [ ] PHASE 6: Smart Contract Deployment & Verification

@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const app = require('../src/app');
 const http = require('http');
 
-test('Health endpoint returns status ok', async (t) => {
+test('Health endpoint returns status ok and database connected', async (t) => {
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
@@ -14,6 +14,7 @@ test('Health endpoint returns status ok', async (t) => {
     const body = await res.json();
     assert.strictEqual(body.status, 'ok');
     assert.strictEqual(body.service, 'certichain-server');
+    assert.strictEqual(body.database, 'connected');
   } finally {
     server.close();
   }

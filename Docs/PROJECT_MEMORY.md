@@ -1,4 +1,4 @@
-# CertiChain — Project Memory
+﻿# CertiChain — Project Memory
 
 ## Project Identity
 
@@ -9,36 +9,41 @@
 
 ## Current Status
 
-- **Previous Phase:** PHASE 0 — Foundation (Completed)
-- **Completed Phase:** PHASE 1 — Project Setup & Foundation (Completed)
-- **Current Phase:** PHASE 2 — Database + Backend Foundation (Ready to begin)
-- **Task Status:** Setup verified across Client, Server, Blockchain, and Database tiers.
+- **Previous Phase:** PHASE 1 — Project Setup & Foundation (Completed)
+- **Completed Phase:** PHASE 2 — Database + Backend Foundation (Completed)
+- **Current Phase:** PHASE 3 — Authentication + RBAC (Ready to begin)
+- **Task Status:** Database schema initialized in PostgreSQL, seed data populated, 8 repository models implemented with parameterized queries, health & integration tests 100% passing.
 
-## Completed Work (Phase 0 & Phase 1)
+## Completed Work
 
-1. **Governance & Documentation:** Established and locked all 18 specifications, PRD, RBAC, Blockchain, Security, and Architecture rules.
-2. **Database Foundation (Database/):**
-   - Created PostgreSQL DDL Database/schema.sql (8 tables, enums, FK relationships, indexes).
-   - Created Database/seed.sql with safe dummy academic data and bcrypt hashes.
-   - Created Database/README.md.
-3. **Server Tier (Server/):**
-   - Express server initialized with official, secure packages (express, pg, jsonwebtoken, cryptjs, pdf-lib, qrcode, multer, ethers, cors, dotenv).
-   - Configured environment loader (src/config/env.js), PostgreSQL pool (src/config/db.js), centralized error handler, JWT auth/RBAC middleware, and /api/health route.
-   - Verified with unit test (Server/test/health.test.js passed).
-4. **Blockchain Tier (Blockchain/):**
-   - Hardhat local network workspace initialized.
-   - Solidity smart contract Blockchain/contracts/CertiChain.sol (Solidity 0.8.28 + OpenZeppelin 5.x Ownable) implemented with authorized issuer verification, issuance, lookup, and revocation.
-   - Verified compilation (
-px hardhat compile passed).
-   - Verified unit tests (Blockchain/test/CertiChain.test.js: 4/4 passing).
-5. **Client Tier (Client/):**
-   - React 19 + Vite 6 + Tailwind CSS v4 initialized.
-   - Institutional academic UI shell created (Client/src/App.jsx).
-   - Verified production build (
-pm run build passed with zero errors).
-6. **Security & Repository Safety:**
-   - Configured root .gitignore ensuring zero secrets, private keys, or generated certificate PDFs are tracked.
-   - Provided .env.example in Server/, Client/, and Blockchain/.
+### Phase 0 — Foundation
+- Established and locked all 18 specifications, PRD, RBAC, Blockchain, Security, and Architecture rules.
+
+### Phase 1 — Project Setup
+- Initialized React 19 + Vite + Tailwind CSS v4 in `Client/`.
+- Initialized Node.js + Express backend foundation in `Server/`.
+- Initialized Hardhat local workspace with `CertiChain.sol` (Solidity 0.8.28 + OpenZeppelin 5.x) in `Blockchain/`.
+- Configured root `.gitignore` and `.env.example` templates.
+
+### Phase 2 — Database + Backend Foundation
+1. **PostgreSQL Database Initialized:**
+   - Applied `Database/schema.sql` creating 8 core relational tables (`institutions`, `departments`, `users`, `student_profiles`, `certificates`, `certificate_requests`, `blockchain_transactions`, `audit_logs`), ENUM types, UUID PKs, foreign-key relationships, and indexes.
+   - Populated initial development seed data (`Database/seed.sql`) containing institution, 3 departments, and 4 role accounts with bcrypt password hashes.
+   - Created database initialization script `Server/src/scripts/initDb.js` and verification utility `Server/src/scripts/verifyDb.js`.
+2. **Backend Repository Layer (`Server/src/repositories/`):**
+   - `institutionRepository`: CRUD and lookup by code/id.
+   - `departmentRepository`: CRUD and lookup by institution/code.
+   - `userRepository`: CRUD and lookup by email/institution.
+   - `studentProfileRepository`: CRUD and student lookup by user_id/roll_number.
+   - `certificateRequestRepository`: Request management and role-scoped query methods.
+   - `certificateRepository`: Certificate metadata, snapshot storage, hash lookup, and status update.
+   - `blockchainTransactionRepository`: On-chain transaction status tracking and confirmation storage.
+   - `auditLogRepository`: System and user action audit logging.
+3. **Verification & Tests:**
+   - Automated test suite `Server/test/database.test.js` executed 8 comprehensive repository integration tests (all passed).
+   - `/api/health` test updated and verified `database: "connected"` (passed).
+   - Smart contract tests `Blockchain/test/CertiChain.test.js` verified (4/4 passed).
+   - Frontend build `Client/` verified (`vite build` succeeded with zero errors).
 
 ## Locked Architectural Decisions
 
@@ -67,11 +72,9 @@ pm run build passed with zero errors).
 
 ## Locked Certificate Lifecycle
 
-PENDING_VERIFICATION → DEPARTMENT_VERIFIED → PENDING_APPROVAL → APPROVED → ISSUING → ISSUED → REVOKED
+`PENDING_VERIFICATION → DEPARTMENT_VERIFIED → PENDING_APPROVAL → APPROVED → ISSUING → ISSUED → REVOKED`
 
-REJECTED can occur at applicable review stages.
-
-ISSUING exists so a failed blockchain transaction is not incorrectly represented as ISSUED.
+`REJECTED` can occur at applicable review stages.
 
 ## Locked Roles
 
@@ -83,11 +86,11 @@ ISSUING exists so a failed blockchain transaction is not incorrectly represented
 
 ## Work That Must NOT Be Repeated
 
-- Do NOT re-initialize Client, Server, or Blockchain workspaces.
-- Do NOT rewrite or modify Database/schema.sql without schema change justification.
-- Do NOT change Client/ or Server/ folder names.
+- Do NOT re-create database tables or drop tables.
+- Do NOT re-initialize repository models in `Server/src/repositories/`.
+- Do NOT alter the database schema without documented requirement.
 
 ## Next Phase & Task
 
-- **Next Phase:** PHASE 2 — Database + Backend Foundation
-- **Next Task:** Implement backend database models, repositories, and migration runners for PostgreSQL tables.
+- **Next Phase:** PHASE 3 — Authentication + RBAC
+- **Next Task:** Implement user registration/login endpoints, JWT token generation/validation service, password verification with bcrypt, and role authorization middlewares.

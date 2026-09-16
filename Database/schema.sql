@@ -1,5 +1,5 @@
 -- =============================================================================
--- CertiChain — PostgreSQL Database Schema
+-- CertiChain â€” PostgreSQL Database Schema
 -- Version: 1.0 (Locked MVP Specification)
 -- =============================================================================
 
@@ -7,7 +7,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- Enum Types
-DO $ BEGIN
+DO $$ BEGIN
     CREATE TYPE user_role AS ENUM (
         'PLATFORM_ADMIN',
         'INSTITUTION_ADMIN',
@@ -16,9 +16,9 @@ DO $ BEGIN
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
-END $;
+END $$;
 
-DO $ BEGIN
+DO $$ BEGIN
     CREATE TYPE request_status AS ENUM (
         'PENDING_VERIFICATION',
         'DEPARTMENT_VERIFIED',
@@ -31,9 +31,9 @@ DO $ BEGIN
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
-END $;
+END $$;
 
-DO $ BEGIN
+DO $$ BEGIN
     CREATE TYPE certificate_status AS ENUM (
         'APPROVED',
         'ISSUING',
@@ -42,18 +42,18 @@ DO $ BEGIN
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
-END $;
+END $$;
 
-DO $ BEGIN
+DO $$ BEGIN
     CREATE TYPE tx_type AS ENUM (
         'ISSUE',
         'REVOKE'
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
-END $;
+END $$;
 
-DO $ BEGIN
+DO $$ BEGIN
     CREATE TYPE tx_status AS ENUM (
         'PENDING',
         'CONFIRMED',
@@ -61,7 +61,7 @@ DO $ BEGIN
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
-END $;
+END $$;
 
 -- 1. institutions
 CREATE TABLE IF NOT EXISTS institutions (
@@ -110,13 +110,13 @@ CREATE TABLE IF NOT EXISTS student_profiles (
     admission_year SMALLINT,
     graduation_year SMALLINT,
     cgpa NUMERIC(4,2),
-    grade VARCHAR(20),
+    grade VARCHAR(50),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_institution_roll_number UNIQUE (institution_id, roll_number)
 );
 
--- Forward declaration / placeholder for circular FK
+-- 5. certificates
 CREATE TABLE IF NOT EXISTS certificates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     certificate_id VARCHAR(100) UNIQUE NOT NULL,
@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS certificates (
     department_snapshot VARCHAR(255) NOT NULL,
     graduation_year_snapshot SMALLINT,
     cgpa_snapshot NUMERIC(4,2),
-    grade_snapshot VARCHAR(20),
+    grade_snapshot VARCHAR(50),
     issuing_authority VARCHAR(255) NOT NULL,
     issue_date DATE,
     status certificate_status NOT NULL DEFAULT 'APPROVED',
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS certificates (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 5. certificate_requests
+-- 6. certificate_requests
 CREATE TABLE IF NOT EXISTS certificate_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     certificate_id UUID REFERENCES certificates(id) ON DELETE SET NULL,
@@ -163,8 +163,8 @@ CREATE TABLE IF NOT EXISTS certificate_requests (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Add foreign key constraint from certificates to certificate_requests if not already present
-DO $ BEGIN
+-- Foreign key constraint from certificates to certificate_requests
+DO $$ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conname = 'fk_certificates_request_id'
     ) THEN
@@ -172,9 +172,9 @@ DO $ BEGIN
         ADD CONSTRAINT fk_certificates_request_id
         FOREIGN KEY (request_id) REFERENCES certificate_requests(id) ON DELETE SET NULL;
     END IF;
-END $;
+END $$;
 
--- 6. blockchain_transactions
+-- 7. blockchain_transactions
 CREATE TABLE IF NOT EXISTS blockchain_transactions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     certificate_id UUID NOT NULL REFERENCES certificates(id) ON DELETE CASCADE,
@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS blockchain_transactions (
     confirmed_at TIMESTAMPTZ
 );
 
--- 7. audit_logs
+-- 8. audit_logs
 CREATE TABLE IF NOT EXISTS audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
