@@ -89,4 +89,88 @@ export const api = {
     request(`/certificate-requests/${id}/approve`, {
       method: 'POST',
     }),
+
+  // Phase 5: Certificate Generation & Download
+  generateCertificate: (requestId) =>
+    request(`/certificate-requests/${requestId}/generate`, {
+      method: 'POST',
+    }),
+
+  getMyCertificates: () => request('/certificates/my'),
+
+  getCertificateById: (certificateId) => request(`/certificates/${certificateId}`),
+
+  downloadCertificatePdf: async (certificateId, filename) => {
+    const token = tokenStorage.get();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(`${API_BASE}/certificates/${certificateId}/download`, { headers });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error?.message || 'Failed to download certificate PDF');
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || `${certificateId}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+  },
+
+  // Departments
+  listDepartments: (institutionId) => {
+    const query = institutionId ? `?institutionId=${encodeURIComponent(institutionId)}` : '';
+    return request(`/departments${query}`);
+  },
+
+  // Student Registry & Provisioning
+  listStudents: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.institutionId) query.append('institutionId', params.institutionId);
+    if (params.departmentId) query.append('departmentId', params.departmentId);
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return request(`/students${queryString}`);
+  },
+
+  provisionStudent: (studentData) =>
+    request('/students', {
+      method: 'POST',
+      body: JSON.stringify(studentData),
+    }),
+
+  // Platform Admin
+  listInstitutions: () => request('/admin/institutions'),
+
+  listUsers: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.role) query.append('role', params.role);
+    if (params.institutionId) query.append('institutionId', params.institutionId);
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return request(`/admin/users${queryString}`);
+  },
+
+  getSystemStats: () => request('/admin/stats'),
+
+  // PDF Inspector
+  inspectCertificatePdf: async (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = tokenStorage.get();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(`${API_BASE}/certificates/inspect`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const error = new Error(data?.error?.message || 'PDF inspection failed.');
+      error.status = res.status;
+      error.code = data?.error?.code;
+      throw error;
+    }
+    return data;
+  },
 };

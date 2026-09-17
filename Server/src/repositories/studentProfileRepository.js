@@ -1,4 +1,4 @@
-﻿const db = require('../config/db');
+const db = require('../config/db');
 
 const studentProfileRepository = {
   async findById(id) {
@@ -83,6 +83,41 @@ const studentProfileRepository = {
     `;
     const { rows } = await db.query(query, [id, course, department_id, graduation_year, cgpa, grade]);
     return rows[0] || null;
+  },
+
+  async findByInstitutionId(institutionId) {
+    const query = `
+      SELECT sp.id, sp.user_id, sp.institution_id, sp.roll_number, sp.course, sp.department_id,
+             sp.admission_year, sp.graduation_year, sp.cgpa, sp.grade, sp.created_at, sp.updated_at,
+             u.full_name, u.email, u.is_active,
+             d.name AS department_name, d.code AS department_code,
+             i.name AS institution_name
+      FROM student_profiles sp
+      JOIN users u ON sp.user_id = u.id
+      JOIN institutions i ON sp.institution_id = i.id
+      LEFT JOIN departments d ON sp.department_id = d.id
+      WHERE sp.institution_id = $1
+      ORDER BY sp.roll_number ASC;
+    `;
+    const { rows } = await db.query(query, [institutionId]);
+    return rows;
+  },
+
+  async findAll() {
+    const query = `
+      SELECT sp.id, sp.user_id, sp.institution_id, sp.roll_number, sp.course, sp.department_id,
+             sp.admission_year, sp.graduation_year, sp.cgpa, sp.grade, sp.created_at, sp.updated_at,
+             u.full_name, u.email, u.is_active,
+             d.name AS department_name, d.code AS department_code,
+             i.name AS institution_name
+      FROM student_profiles sp
+      JOIN users u ON sp.user_id = u.id
+      JOIN institutions i ON sp.institution_id = i.id
+      LEFT JOIN departments d ON sp.department_id = d.id
+      ORDER BY i.name ASC, sp.roll_number ASC;
+    `;
+    const { rows } = await db.query(query);
+    return rows;
   }
 };
 

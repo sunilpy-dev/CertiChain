@@ -4,11 +4,14 @@ const { authenticate, authorize } = require('../middleware/auth');
 
 const router = express.Router();
 
-// All student routes require authentication and STUDENT role
 router.use(authenticate);
-router.use(authorize(['STUDENT']));
 
-router.get('/me', studentController.getProfile);
-router.put('/me', studentController.updateProfile);
+// Student self routes
+router.get('/me', authorize(['STUDENT']), studentController.getProfile);
+router.put('/me', authorize(['STUDENT']), studentController.updateProfile);
+
+// Administrative provisioning and list routes
+router.get('/', authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']), studentController.listStudents);
+router.post('/', authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']), studentController.provisionStudent);
 
 module.exports = router;

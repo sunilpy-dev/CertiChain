@@ -14,6 +14,7 @@ node_modules/
 
 # Local storage & generated certificate PDFs
 Server/storage/certificates/*.pdf
+Server/storage/certificates/*.py
 !Server/storage/certificates/.gitkeep
 
 # Hardhat & Blockchain artifacts

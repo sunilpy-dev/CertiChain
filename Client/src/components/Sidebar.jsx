@@ -1,4 +1,5 @@
-import React from 'react';
+﻿import React from 'react';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   GraduationCap,
   FileText,
@@ -12,6 +13,9 @@ import {
   X,
   Award,
   Layers,
+  Users,
+  BarChart3,
+  UserPlus,
 } from 'lucide-react';
 
 export const Sidebar = ({
@@ -20,10 +24,11 @@ export const Sidebar = ({
   onToggleCollapse,
   mobileOpen,
   onCloseMobile,
-  currentTab,
-  onSelectTab,
   onLogout,
 }) => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
   const getNavGroups = () => {
     switch (user?.role) {
       case 'STUDENT':
@@ -31,15 +36,15 @@ export const Sidebar = ({
           {
             title: 'Academic Workspace',
             items: [
-              { id: 'portfolio', label: 'Academic Portfolio', icon: GraduationCap },
-              { id: 'requests', label: 'Certificate Requests', icon: FileText },
+              { path: '/student', exact: true, label: 'Academic Portfolio', icon: GraduationCap },
+              { path: '/student/requests', label: 'Certificate Requests', icon: FileText },
             ],
           },
           {
             title: 'Verification & Tools',
             items: [
-              { id: 'verify', label: 'Public Verification', icon: ShieldCheck },
-              { id: 'inspector', label: 'PDF Inspector', icon: Layers },
+              { path: '/verify', label: 'Public Verification', icon: ShieldCheck },
+              { path: '/pdf-inspector', label: 'PDF Inspector', icon: Layers },
             ],
           },
         ];
@@ -48,38 +53,64 @@ export const Sidebar = ({
           {
             title: 'Department Workspace',
             items: [
-              { id: 'queue', label: 'Verification Queue', icon: UserCheck },
-              { id: 'history', label: 'Review Records', icon: CheckCircle2 },
+              { path: '/department', exact: true, label: 'Verification Queue', icon: UserCheck },
+              { path: '/department/history', label: 'Review Records', icon: CheckCircle2 },
             ],
           },
           {
             title: 'Verification & Tools',
             items: [
-              { id: 'verify', label: 'Public Verification', icon: ShieldCheck },
-              { id: 'inspector', label: 'PDF Inspector', icon: Layers },
+              { path: '/verify', label: 'Public Verification', icon: ShieldCheck },
+              { path: '/pdf-inspector', label: 'PDF Inspector', icon: Layers },
             ],
           },
         ];
       case 'INSTITUTION_ADMIN':
-      case 'PLATFORM_ADMIN':
         return [
           {
             title: 'Registrar Workspace',
             items: [
-              { id: 'registry', label: 'Approval Registry', icon: Building2 },
-              { id: 'approved', label: 'Approved Candidates', icon: ShieldCheck },
+              { path: '/registrar', exact: true, label: 'Approval Registry', icon: Building2 },
+              { path: '/registrar/approved', label: 'Approved Candidates', icon: ShieldCheck },
+              { path: '/registrar/students', label: 'Student Registry', icon: UserPlus },
             ],
           },
           {
             title: 'Verification & Tools',
             items: [
-              { id: 'verify', label: 'Public Verification', icon: Award },
-              { id: 'inspector', label: 'PDF Inspector', icon: Layers },
+              { path: '/verify', label: 'Public Verification', icon: Award },
+              { path: '/pdf-inspector', label: 'PDF Inspector', icon: Layers },
+            ],
+          },
+        ];
+      case 'PLATFORM_ADMIN':
+        return [
+          {
+            title: 'Platform Workspace',
+            items: [
+              { path: '/admin', exact: true, label: 'Institutions', icon: Building2 },
+              { path: '/admin/users', label: 'User Directory & RBAC', icon: Users },
+              { path: '/admin/stats', label: 'System Audit & Stats', icon: BarChart3 },
+            ],
+          },
+          {
+            title: 'Verification & Tools',
+            items: [
+              { path: '/verify', label: 'Public Verification', icon: Award },
+              { path: '/pdf-inspector', label: 'PDF Inspector', icon: Layers },
             ],
           },
         ];
       default:
-        return [];
+        return [
+          {
+            title: 'Verification & Tools',
+            items: [
+              { path: '/verify', label: 'Public Verification', icon: ShieldCheck },
+              { path: '/pdf-inspector', label: 'PDF Inspector', icon: Layers },
+            ],
+          },
+        ];
     }
   };
 
@@ -100,6 +131,13 @@ export const Sidebar = ({
     }
   };
 
+  const isLinkActive = (item) => {
+    if (item.exact) {
+      return location.pathname === item.path;
+    }
+    return location.pathname.startsWith(item.path);
+  };
+
   return (
     <>
       {/* Mobile Drawer Backdrop */}
@@ -110,7 +148,7 @@ export const Sidebar = ({
         />
       )}
 
-      {/* Sidebar Container (Desktop fixed + Mobile slide-over drawer) */}
+      {/* Sidebar Container */}
       <aside
         className={`fixed top-0 bottom-0 left-0 z-50 bg-[#0B192C] text-white flex flex-col justify-between transition-all duration-300 ease-in-out border-r border-slate-800 ${
           mobileOpen ? 'translate-x-0 w-72' : '-translate-x-full lg:translate-x-0'
@@ -119,7 +157,7 @@ export const Sidebar = ({
         {/* Top: Logo & Collapse Controls */}
         <div>
           <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/80">
-            <div className="flex items-center gap-3 overflow-hidden">
+            <div className="flex items-center gap-3 overflow-hidden cursor-pointer" onClick={() => navigate('/')}>
               <img
                 src="/Logo.png"
                 alt="CertiChain Logo"
@@ -140,7 +178,7 @@ export const Sidebar = ({
             {/* Mobile close button */}
             <button
               onClick={onCloseMobile}
-              className="lg:hidden text-slate-400 hover:text-white p-1"
+              className="lg:hidden text-slate-400 hover:text-white p-1 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -169,12 +207,12 @@ export const Sidebar = ({
 
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = currentTab === item.id;
+                  const active = isLinkActive(item);
                   return (
-                    <button
-                      key={item.id}
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
                       onClick={() => {
-                        onSelectTab(item.id);
                         if (onCloseMobile) onCloseMobile();
                       }}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-semibold transition-all cursor-pointer ${
@@ -186,7 +224,7 @@ export const Sidebar = ({
                     >
                       <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-400' : 'text-slate-400'}`} />
                       {(!collapsed || mobileOpen) && <span className="truncate">{item.label}</span>}
-                    </button>
+                    </NavLink>
                   );
                 })}
               </div>
@@ -196,31 +234,45 @@ export const Sidebar = ({
 
         {/* Bottom: Authenticated User Info & Logout */}
         <div className="p-3 border-t border-slate-800/80 space-y-2">
-          {(!collapsed || mobileOpen) ? (
-            <div className="p-2.5 rounded bg-slate-900/60 border border-slate-800/60 text-xs">
-              <div className="font-bold text-white truncate">{user?.fullName || user?.email}</div>
-              <div className="text-[10px] text-amber-300/90 font-semibold mt-0.5">
-                {getRoleLabel(user?.role)}
-              </div>
-            </div>
-          ) : (
-            <div className="flex justify-center" title={`${user?.fullName} (${getRoleLabel(user?.role)})`}>
-              <div className="w-8 h-8 rounded-full bg-[#1E3E62] text-amber-400 font-bold flex items-center justify-center text-xs">
-                {(user?.fullName || 'U').charAt(0).toUpperCase()}
-              </div>
-            </div>
-          )}
+          {user ? (
+            <>
+              {(!collapsed || mobileOpen) ? (
+                <div className="p-2.5 rounded bg-slate-900/60 border border-slate-800/60 text-xs">
+                  <div className="font-bold text-white truncate">{user?.fullName || user?.email}</div>
+                  <div className="text-[10px] text-amber-300/90 font-semibold mt-0.5">
+                    {getRoleLabel(user?.role)}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-center" title={`${user?.fullName} (${getRoleLabel(user?.role)})`}>
+                  <div className="w-8 h-8 rounded-full bg-[#1E3E62] text-amber-400 font-bold flex items-center justify-center text-xs">
+                    {(user?.fullName || 'U').charAt(0).toUpperCase()}
+                  </div>
+                </div>
+              )}
 
-          <button
-            onClick={onLogout}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded text-xs font-semibold text-slate-300 hover:bg-rose-950/40 hover:text-rose-300 border border-transparent hover:border-rose-900/40 transition-colors cursor-pointer ${
-              collapsed && !mobileOpen ? 'justify-center px-0' : ''
-            }`}
-            title="Sign Out"
-          >
-            <LogOut className="w-4 h-4 text-slate-400 shrink-0" />
-            {(!collapsed || mobileOpen) && <span>Sign Out</span>}
-          </button>
+              <button
+                onClick={onLogout}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded text-xs font-semibold text-slate-300 hover:bg-rose-950/40 hover:text-rose-300 border border-transparent hover:border-rose-900/40 transition-colors cursor-pointer ${
+                  collapsed && !mobileOpen ? 'justify-center px-0' : ''
+                }`}
+                title="Sign Out"
+              >
+                <LogOut className="w-4 h-4 text-slate-400 shrink-0" />
+                {(!collapsed || mobileOpen) && <span>Sign Out</span>}
+              </button>
+            </>
+          ) : (
+            <NavLink
+              to="/login"
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded text-xs font-semibold text-amber-300 bg-[#1E3E62] hover:bg-[#2A4D78] transition-colors cursor-pointer ${
+                collapsed && !mobileOpen ? 'justify-center px-0' : ''
+              }`}
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              {(!collapsed || mobileOpen) && <span>Sign In</span>}
+            </NavLink>
+          )}
         </div>
       </aside>
     </>

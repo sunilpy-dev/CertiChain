@@ -1,0 +1,107 @@
+const path = require('path');
+const certificateService = require('../services/certificateService');
+
+const certificateController = {
+  /**
+   * POST /api/certificate-requests/:requestId/generate
+   * Generate certificate for APPROVED request
+   */
+  async generateCertificate(req, res, next) {
+    try {
+      const { requestId } = req.params;
+      const certificate = await certificateService.generateCertificate(
+        req.user,
+        requestId,
+        req.ip
+      );
+
+      return res.status(201).json({
+        message: 'Certificate generated successfully.',
+        certificate,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/certificates/my
+   * Get all certificates for authenticated student
+   */
+  async getMyCertificates(req, res, next) {
+    try {
+      const certificates = await certificateService.getMyCertificates(req.user);
+      return res.status(200).json({
+        certificates,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/certificates/:certificateId
+   * Get certificate metadata by ID
+   */
+  async getCertificateById(req, res, next) {
+    try {
+      const { certificateId } = req.params;
+      const certificate = await certificateService.getCertificateById(req.user, certificateId);
+
+      return res.status(200).json({
+        certificate,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/certificates/:certificateId/download
+   * Stream certificate PDF for authorized user
+   */
+  async downloadCertificate(req, res, next) {
+    try {
+      const { certificateId } = req.params;
+      const { filePath, fileName, mimeType } = await certificateService.getCertificatePdfStream(
+        req.user,
+        certificateId
+      );
+
+      res.setHeader('Content-Type', mimeType || 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+
+      return res.sendFile(path.resolve(filePath));
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * POST /api/certificates/inspect
+   * Global cryptographic PDF document inspection
+   */
+  async inspectCertificate(req, res, next) {
+    try {
+      if (!req.file || !req.file.buffer) {
+        return res.status(400).json({
+          error: {
+            code: 'FILE_REQUIRED',
+            message: 'A certificate PDF file is required for inspection.',
+          },
+        });
+      }
+
+      const result = await certificateService.inspectCertificate(
+        req.file.buffer,
+        req.file.originalname
+      );
+
+      return res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+};
+
+module.exports = certificateController;

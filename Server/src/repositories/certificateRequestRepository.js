@@ -5,6 +5,7 @@ const certificateRequestRepository = {
     const query = `
       SELECT cr.*, 
              sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
+             sp.admission_year, sp.graduation_year,
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name, d.code AS department_code,
              i.name AS institution_name,
@@ -42,6 +43,7 @@ const certificateRequestRepository = {
     let query = `
       SELECT cr.*, 
              sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
+             sp.admission_year, sp.graduation_year,
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name
       FROM certificate_requests cr
@@ -65,6 +67,7 @@ const certificateRequestRepository = {
     let query = `
       SELECT cr.*, 
              sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
+             sp.admission_year, sp.graduation_year,
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name
       FROM certificate_requests cr
@@ -94,7 +97,7 @@ const certificateRequestRepository = {
     return rows[0];
   },
 
-  async updateStatus(id, { status, rejection_reason, verified_by, verified_at, approved_by, approved_at, certificate_id }) {
+  async updateStatus(id, { status, rejection_reason, verified_by, verified_at, approved_by, approved_at, certificate_id }, client = db) {
     const query = `
       UPDATE certificate_requests
       SET status = $2,
@@ -108,7 +111,7 @@ const certificateRequestRepository = {
       WHERE id = $1
       RETURNING *;
     `;
-    const { rows } = await db.query(query, [
+    const { rows } = await client.query(query, [
       id,
       status,
       rejection_reason || null,

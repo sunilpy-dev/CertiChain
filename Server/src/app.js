@@ -4,7 +4,10 @@ const config = require('./config/env');
 const healthRoutes = require('./routes/health');
 const authRoutes = require('./routes/auth');
 const studentRoutes = require('./routes/students');
+const departmentRoutes = require('./routes/departments');
 const certificateRequestRoutes = require('./routes/certificateRequests');
+const certificateRoutes = require('./routes/certificates');
+const adminRoutes = require('./routes/admin');
 const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -21,7 +24,10 @@ app.use(express.urlencoded({ extended: true }));
 app.use('/api', healthRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
+app.use('/api/departments', departmentRoutes);
 app.use('/api/certificate-requests', certificateRequestRoutes);
+app.use('/api/certificates', certificateRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Error Handling Middlewares
 app.use(notFoundHandler);

@@ -234,14 +234,40 @@ export const LoginForm = ({ onLogin, loading, error }) => {
               <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 Select Demo Persona
               </span>
-              <span className="text-[10px] text-slate-400 font-mono">Password: Password123!</span>
+              <span className="text-[10px] text-slate-400 font-mono">Password: Password@123</span>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5">
+              {/* Platform Admin Persona */}
+              <button
+                type="button"
+                onClick={() => handleSelectDemo('admin@certichain.local', 'Password@123')}
+                className={`p-3 rounded border text-left transition-all flex items-center justify-between cursor-pointer ${
+                  email === 'admin@certichain.local'
+                    ? 'border-[#0B192C] bg-red-50/50 ring-1 ring-[#0B192C]'
+                    : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 bg-white'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2 bg-red-100 text-red-700 rounded shrink-0">
+                    <Building2 className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 truncate">
+                      Platform Admin: Vikram Malhotra
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      admin@certichain.local • Platform Operations
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[11px] font-bold text-red-700 shrink-0 ml-2">Select</span>
+              </button>
+
               {/* Student Persona */}
               <button
                 type="button"
-                onClick={() => handleSelectDemo('aarav.kumar@student.nit.local', 'Password123!')}
+                onClick={() => handleSelectDemo('aarav.kumar@student.nit.local', 'Password@123')}
                 className={`p-3 rounded border text-left transition-all flex items-center justify-between cursor-pointer ${
                   email === 'aarav.kumar@student.nit.local'
                     ? 'border-[#0B192C] bg-blue-50/50 ring-1 ring-[#0B192C]'
@@ -267,7 +293,7 @@ export const LoginForm = ({ onLogin, loading, error }) => {
               {/* Department Officer Persona */}
               <button
                 type="button"
-                onClick={() => handleSelectDemo('officer.cse@nit.local', 'Password123!')}
+                onClick={() => handleSelectDemo('officer.cse@nit.local', 'Password@123')}
                 className={`p-3 rounded border text-left transition-all flex items-center justify-between cursor-pointer ${
                   email === 'officer.cse@nit.local'
                     ? 'border-[#0B192C] bg-emerald-50/50 ring-1 ring-[#0B192C]'
@@ -293,7 +319,7 @@ export const LoginForm = ({ onLogin, loading, error }) => {
               {/* Registrar Persona */}
               <button
                 type="button"
-                onClick={() => handleSelectDemo('registrar@nit.local', 'Password123!')}
+                onClick={() => handleSelectDemo('registrar@nit.local', 'Password@123')}
                 className={`p-3 rounded border text-left transition-all flex items-center justify-between cursor-pointer ${
                   email === 'registrar@nit.local'
                     ? 'border-[#0B192C] bg-purple-50/50 ring-1 ring-[#0B192C]'

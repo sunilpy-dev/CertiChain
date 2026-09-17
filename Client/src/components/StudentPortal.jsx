@@ -19,6 +19,8 @@ import {
   BookOpen,
   ArrowRight,
   Plus,
+  Download,
+  Sparkles,
 } from 'lucide-react';
 
 export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) => {
@@ -29,6 +31,14 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   const [requestReason, setRequestReason] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  const handleDownloadCertificate = async (certId) => {
+    try {
+      await api.downloadCertificatePdf(certId, `Degree-Certificate-${profile?.rollNumber || certId}.pdf`);
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    }
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -501,6 +511,36 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                         </div>
                       </div>
                     </div>
+
+                    {/* Generated Certificate Download Callout */}
+                    {(req.certificate_id || req.issued_certificate_id) && (
+                      <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2.5 bg-emerald-600 text-white rounded shrink-0">
+                            <Award className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold text-emerald-950 flex items-center gap-2">
+                              <span>Official Degree Certificate Ready</span>
+                              <span className="font-mono-crypto px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px]">
+                                {req.certificate_id || req.issued_certificate_id}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-emerald-800 mt-0.5">
+                              Standardized diploma PDF generated with embedded QR verification code & SHA-256 hash.
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id)}
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>Download PDF</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "certichain-server",
   "version": "1.0.0",
   "description": "CertiChain Backend API Server",
@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "db:reset": "node src/scripts/resetDb.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

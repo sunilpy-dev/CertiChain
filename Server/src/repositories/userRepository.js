@@ -1,4 +1,4 @@
-﻿const db = require('../config/db');
+const db = require('../config/db');
 
 const userRepository = {
   async findById(id) {
@@ -53,6 +53,19 @@ const userRepository = {
       is_active
     ]);
     return rows[0];
+  },
+
+  async findAll() {
+    const query = `
+      SELECT u.id, u.institution_id, u.department_id, u.role, u.full_name, u.email, u.is_active, u.created_at, u.updated_at,
+             i.name AS institution_name, d.name AS department_name
+      FROM users u
+      LEFT JOIN institutions i ON u.institution_id = i.id
+      LEFT JOIN departments d ON u.department_id = d.id
+      ORDER BY u.created_at DESC;
+    `;
+    const { rows } = await db.query(query);
+    return rows;
   },
 
   async update(id, { full_name, department_id, is_active }) {

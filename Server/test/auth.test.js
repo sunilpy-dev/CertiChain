@@ -1,4 +1,4 @@
-﻿const test = require('node:test');
+const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
 const jwt = require('jsonwebtoken');
@@ -108,7 +108,7 @@ test('Authentication & User Management Integration Suite', async (t) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'registrar@nit.local',
-        password: 'Password123!',
+        password: 'Password@123',
       }),
     });
 

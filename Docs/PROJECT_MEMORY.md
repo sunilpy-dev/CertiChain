@@ -9,10 +9,10 @@
 
 ## Current Status
 
-- **Previous Phase:** PHASE 3 — Authentication + RBAC (Completed & Verified)
-- **Completed Phase:** PHASE 4 — Certificate Request Workflow (Completed & Verified)
-- **Current Phase:** PHASE 5 — Certificate Generation + QR (Ready to begin)
-- **Task Status:** Complete Certificate Request Workflow implemented across Backend and Frontend: Student Profile API with academic record immutability (`/api/students/me`), Request Engine (`POST /api/certificate-requests`, `GET /api/certificate-requests`, `GET /api/certificate-requests/:id`), Department Verification (`POST /api/certificate-requests/:id/verify`), Rejection with reason (`POST /api/certificate-requests/:id/reject`), Registrar Approval (`POST /api/certificate-requests/:id/approve`), audit logging, automated test suite (26 new tests, 59 total tests passing), and responsive UI dashboards for Student, Department Officer, and Registrar.
+- **Previous Phase:** PHASE 4 — Certificate Request Workflow (Completed & Verified)
+- **Completed Phase:** PHASE 5 — Certificate Generation + QR (Completed & Verified)
+- **Current Phase:** PHASE 6 — Blockchain Issuance (Ready to begin)
+- **Task Status:** Standardized certificate generation pipeline implemented end-to-end: Sequential Certificate ID generator (`CERT-YYYY-NNNNNN`), high-resolution PDF rendering with `pdf-lib` + QR code (`qrcode`), deterministic SHA-256 binary digest calculation, local disk persistence (`Server/storage/certificates/`), DB metadata & snapshot persistence with transactional atomicity, secure download streaming endpoint (`GET /api/certificates/:id/download`), student list endpoint (`GET /api/certificates/my`), single certificate query (`GET /api/certificates/:id`), generation endpoint (`POST /api/certificate-requests/:requestId/generate`), audit logging (`CERTIFICATE_GENERATED`), full UI integration with Generate & Download buttons across Registrar and Student portals, and 34 integration tests (93 total server tests passing, 0 failing, 4/4 Hardhat contract tests passing, Client build 0 errors).
 
 ## Completed Work
 
@@ -42,14 +42,7 @@
    - `authorize(allowedRoles)`: Enforces role permissions across `PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, and `STUDENT`.
    - `requireInstitutionScope`: Enforces institutional boundary isolation, preventing cross-institution data access.
    - `requireDepartmentScope`: Enforces departmental boundary isolation, isolating Department Officers to assigned departments.
-3. **Authentication Endpoints (`Server/src/routes/auth.js` & `Server/src/controllers/authController.js`):**
-   - `POST /api/auth/register` (201 Created on success, 400 Validation Error, 403 Forbidden for privileged roles, 409 Conflict on duplicate email).
-   - `POST /api/auth/login` (200 OK with token and safe user payload, 401 on invalid credentials or inactive account).
-   - `GET /api/auth/me` (200 OK with safe user profile).
-4. **Testing Suite:**
-   - `Server/test/auth.test.js`: 11 integration tests covering registration, login, token verification, and security controls.
-   - `Server/test/rbac.test.js`: 10 integration tests covering all 4 roles and institutional/departmental boundary isolation.
-   - Total Server tests passing: 33 / 33. Smart contract tests: 4 / 4. Client build: passing.
+3. **Testing Suite:** Total Server tests passing: 33 / 33. Smart contract tests: 4 / 4. Client build: passing.
 
 ### Phase 4 — Certificate Request Workflow
 1. **Student Profile & Academic Record Protection (`Server/src/controllers/studentController.js` & `Server/src/routes/students.js`):**
@@ -62,18 +55,41 @@
    - `POST /api/certificate-requests/:id/verify`: Department Officer verifies academic eligibility (`PENDING_VERIFICATION` → `DEPARTMENT_VERIFIED`).
    - `POST /api/certificate-requests/:id/reject`: Officer or Registrar rejects request with mandatory reason (`REJECTED`).
    - `POST /api/certificate-requests/:id/approve`: Registrar approves verified request (`DEPARTMENT_VERIFIED` / `PENDING_APPROVAL` → `APPROVED`).
-   - Audit logging for every state transition to `audit_logs` (`CERTIFICATE_REQUESTED`, `CERTIFICATE_REQUEST_VERIFIED`, `CERTIFICATE_REQUEST_REJECTED`, `CERTIFICATE_REQUEST_APPROVED`).
-3. **Automated Integration Tests (`Server/test/certificateRequests.test.js`):**
-   - 26 comprehensive automated tests verifying student submission, profile access, data protection, department verification, registrar approval, rejection reasons, invalid state transitions, and audit trail.
-   - 59 / 59 tests passing across all server suites.
-4. **Frontend Workspaces & UI Refinement (`Client/src/`):**
+   - Audit logging for every state transition to `audit_logs`.
+3. **Frontend Workspaces & UI Refinement (`Client/src/`):**
    - Implemented dedicated split-screen login page, responsive header, collapsible sidebar, and full-featured portals for Student, Department Officer, and Registrar.
-   - Built dedicated views: `PublicVerificationView.jsx` and `PdfInspectorView.jsx` matching `Docs/UI/DESIGN.md` and Stitch specifications.
-   - Corrected collapsed sidebar state (removed "NAV" label) and wired dynamic view switching across all roles without dead navigation items.
-   - Configured Vite host binding to `0.0.0.0` for multi-device/remote port forwarding.
+   - Built dedicated views: `PublicVerificationView.jsx` and `PdfInspectorView.jsx`.
+
+### Phase 5 — Certificate Generation + QR
+1. **Standardized Certificate PDF Engine (`Server/src/services/certificatePdfService.js`):**
+   - Implemented A4 landscape diploma generator (`841.89 x 595.28` pt) using `pdf-lib`.
+   - Applied classical academic diploma typography with serif headings, Latin subheadings, university seals, recipient details, and gold decorative borders.
+   - Embedded high-contrast QR code pointing to public verification URL (`${clientUrl}/verify/${certificateId}`) generated with `qrcode`.
+   - Ensured clean object streams for maximum PDF viewer compatibility.
+2. **Sequential Certificate ID & Storage Architecture (`Server/src/repositories/certificateRepository.js` & `Server/src/services/certificateService.js`):**
+   - Added regex-guarded sequential ID allocation (`CERT-YYYY-000001`) with automatic fallback and rollback safety.
+   - Local PDF file storage at `Server/storage/certificates/<certificate_id>.pdf`.
+   - Exact byte SHA-256 cryptographic hashing (`crypto.createHash('sha256')`).
+   - Atomic database transaction wrapping certificate insertion, request status linking, and audit logging (`CERTIFICATE_GENERATED`).
+3. **Certificate Endpoints & Download Streams (`Server/src/routes/certificates.js`, `Server/src/routes/certificateRequests.js`, `Server/src/controllers/certificateController.js`):**
+   - `POST /api/certificate-requests/:requestId/generate`: Generates PDF and persists metadata for `APPROVED` requests.
+   - `GET /api/certificates/my`: Scoped certificate listing for authenticated students.
+   - `GET /api/certificates/:certificateId`: Role-scoped metadata retrieval by UUID or Certificate ID.
+   - `GET /api/certificates/:certificateId/download`: Secure binary stream with `application/pdf` and `Content-Disposition: inline; filename="<certificateId>.pdf"`.
+4. **Follow-Up Enhancements (Routing, RBAC Workspaces, Student Provisioning, DB Reset):**
+   - **Real URL Routing & RBAC Route Guards:** Integrated `react-router-dom` with real browser URLs (`/login`, `/verify`, `/pdf-inspector`, `/student/*`, `/department/*`, `/registrar/*`, `/admin/*`) with full direct refresh and browser back/forward history support; role protection enforced by `<ProtectedRoute allowedRoles={...}>`.
+   - **Institution-Controlled Student Provisioning:** Built `POST /api/students` and `GET /api/students` allowing Institution Admins/Registrars to enroll students within their institution boundary with transactional profile creation and audit logs.
+   - **Platform Admin Workspace:** Built global platform admin views (`PlatformAdminPortal.jsx`) for Institution Management, Global User Directory & RBAC, and System Telemetry/Audit metrics.
+   - **Development Database Reset:** Added `npm run db:reset` script (`Server/src/scripts/resetDb.js`) for deterministic, clean baseline database re-seeding with standard baseline accounts (password: `Password@123`).
+   - **Data Snapshot Completeness & Case Normalization:** Ensured admission/graduation cohorts are joined in all request queries and snapshots; SHA-256 hashes normalized to lowercase hex strings.
 5. **Testing Suite:**
-   - Total backend tests passing: 59 / 59 (Auth: 11, RBAC: 10, Repositories: 9, Request Workflow: 29).
-   - Client production build passing (0 errors, 0 warnings).
+   - Total backend tests passing: 97 / 97 across all 6 integration test suites.
+   - Total smart contract tests: 4 / 4 passing.
+   - Client production build: passing (0 errors).
+6. **Manual Testing Bug Fixes (Registrar Registry & PDF Inspector):**
+   - Fixed blank student Name and Roll Number in Registrar Student Registry by normalizing serialization to dual camelCase and snake_case in `studentController.js` and supporting fallback property access in `RegistrarPortal.jsx` and `PlatformAdminPortal.jsx`.
+   - Fixed Student Cohort defaulting to fallback 2022–2026 by referencing `admissionYear`/`admission_year` and `graduationYear`/`graduation_year`.
+   - Added live file upload / drag-and-drop input to `PdfInspectorView.jsx` and implemented real cryptographic PDF inspection backend endpoint `POST /api/certificates/inspect` with raw SHA-256 byte extraction, text parsing, and ledger comparison.
 
 ## Locked Architectural Decisions
 
@@ -119,8 +135,9 @@
 - Do NOT re-implement authentication endpoints (`/api/auth/register`, `/api/auth/login`, `/api/auth/me`).
 - Do NOT rewrite password verification or JWT signing logic.
 - Do NOT weaken RBAC role and multi-tenant boundary checks.
+- Do NOT rewrite certificate generation or PDF templating logic.
 
 ## Next Phase & Task
 
-- **Next Phase:** PHASE 4 — Certificate Request Workflow
-- **Next Task:** Implement student certificate request submission (`POST /api/certificate-requests`), list requests by role (`GET /api/certificate-requests`), department officer eligibility review (`POST /api/certificate-requests/:id/verify`), registrar approval/rejection (`POST /api/certificate-requests/:id/approve`), and status transitions.
+- **Next Phase:** PHASE 6 — Blockchain Issuance (Smart contract interaction, MetaMask signing, transaction tracking, state update to ISSUED)
+- **Next Task:** Connect MetaMask in the Registrar Portal, trigger `issueCertificate(certHash, certId, recipientName, ...)` on Hardhat local node, record transaction hash and block number in `blockchain_transactions`, and transition status to `ISSUED`.

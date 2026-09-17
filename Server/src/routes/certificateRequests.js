@@ -49,4 +49,11 @@ router.post(
   certificateRequestController.approveRequest
 );
 
+// Registrar (Institution Admin) generates certificate for APPROVED request
+router.post(
+  '/:requestId/generate',
+  authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']),
+  require('../controllers/certificateController').generateCertificate
+);
+
 module.exports = router;

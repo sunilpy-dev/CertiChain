@@ -14,10 +14,18 @@ import {
   Clock,
   Sparkles,
   ChevronRight,
+  Download,
+  FileText,
+  Plus,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 
 export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
+  const [activeTab, setActiveTab] = useState(currentTab);
   const [requests, setRequests] = useState([]);
+  const [students, setStudents] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -27,7 +35,24 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const [actionLoading, setActionLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  // Student Provisioning Modal State
+  const [showProvisionModal, setShowProvisionModal] = useState(false);
+  const [provisionForm, setProvisionForm] = useState({
+    fullName: '',
+    email: '',
+    password: 'Password@123',
+    rollNumber: '',
+    departmentId: '',
+    course: 'Bachelor of Engineering in Computer Engineering',
+    admissionYear: 2022,
+    graduationYear: 2026,
+    cgpa: 8.50,
+    grade: 'First Class with Distinction',
+  });
+  const [provisioningLoading, setProvisioningLoading] = useState(false);
+
   useEffect(() => {
+    setActiveTab(currentTab);
     if (currentTab === 'approved') {
       setStatusFilter('APPROVED');
     } else if (currentTab === 'registry') {
@@ -35,11 +60,20 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     }
   }, [currentTab]);
 
-  const fetchRequests = async () => {
+  const fetchData = async () => {
     setLoading(true);
     try {
-      const data = await api.listCertificateRequests();
-      setRequests(data?.requests || []);
+      const [reqRes, stuRes, deptRes] = await Promise.all([
+        api.listCertificateRequests().catch(() => ({ requests: [] })),
+        api.listStudents().catch(() => ({ students: [] })),
+        api.listDepartments().catch(() => ({ departments: [] })),
+      ]);
+      setRequests(reqRes?.requests || []);
+      setStudents(stuRes?.students || []);
+      setDepartments(deptRes?.departments || []);
+      if (deptRes?.departments?.length > 0 && !provisionForm.departmentId) {
+        setProvisionForm((prev) => ({ ...prev, departmentId: deptRes.departments[0].id }));
+      }
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -48,7 +82,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   };
 
   useEffect(() => {
-    fetchRequests();
+    fetchData();
   }, []);
 
   const handleApprove = async (requestId) => {
@@ -58,14 +92,40 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       await api.approveCertificateRequest(requestId);
       setFeedback({
         type: 'success',
-        message: 'Degree certificate approved for official issuance! Ready for Phase 5 blockchain credential stamping.',
+        message: 'Degree certificate approved for official issuance! Ready for standardized certificate PDF generation.',
       });
       setSelectedRequest(null);
-      fetchRequests();
+      fetchData();
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleGenerateCertificate = async (requestId) => {
+    setActionLoading(true);
+    setFeedback(null);
+    try {
+      const res = await api.generateCertificate(requestId);
+      setFeedback({
+        type: 'success',
+        message: `Standardized Certificate PDF (${res.certificate?.certificate_id}) generated successfully! Cryptographic SHA-256 registered.`,
+      });
+      setSelectedRequest(null);
+      fetchData();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDownloadCertificate = async (certId, rollNumber) => {
+    try {
+      await api.downloadCertificatePdf(certId, `Certificate-${rollNumber || certId}.pdf`);
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
     }
   };
 
@@ -84,11 +144,42 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       setRejectingRequest(null);
       setRejectionReason('');
       setSelectedRequest(null);
-      fetchRequests();
+      fetchData();
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleProvisionStudent = async (e) => {
+    e.preventDefault();
+    setProvisioningLoading(true);
+    setFeedback(null);
+    try {
+      await api.provisionStudent(provisionForm);
+      setFeedback({
+        type: 'success',
+        message: `Student ${provisionForm.fullName} (${provisionForm.rollNumber}) provisioned successfully!`,
+      });
+      setShowProvisionModal(false);
+      setProvisionForm({
+        fullName: '',
+        email: '',
+        password: 'Password@123',
+        rollNumber: '',
+        departmentId: departments[0]?.id || '',
+        course: 'Bachelor of Engineering in Computer Engineering',
+        admissionYear: 2022,
+        graduationYear: 2026,
+        cgpa: 8.50,
+        grade: 'First Class with Distinction',
+      });
+      fetchData();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setProvisioningLoading(false);
     }
   };
 
@@ -101,6 +192,22 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       req.department_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       req.course?.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesStatus && matchesSearch;
+  });
+
+  const filteredStudents = students.filter((s) => {
+    const sName = s.fullName || s.full_name || '';
+    const sRoll = s.rollNumber || s.roll_number || '';
+    const sEmail = s.email || '';
+    const sDept = s.departmentName || s.department_name || '';
+    const sCourse = s.course || '';
+    return (
+      !searchQuery ||
+      sName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      sRoll.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      sEmail.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      sDept.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      sCourse.toLowerCase().includes(searchQuery.toLowerCase())
+    );
   });
 
   const awaitingApprovalCount = requests.filter((r) => r.status === 'DEPARTMENT_VERIFIED').length;
@@ -119,22 +226,39 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
             <span className="text-xs text-slate-500">National Institute of Technology</span>
           </div>
           <h1 className="font-serif-academic text-2xl sm:text-3xl font-bold text-[#0B192C] tracking-tight">
-            {currentTab === 'approved' ? 'Approved Candidates Registry' : 'Degree Issuance & Approval Registry'}
+            {activeTab === 'students'
+              ? 'Student Academic Registry & Provisioning'
+              : activeTab === 'approved'
+              ? 'Approved Candidates Registry'
+              : 'Degree Issuance & Approval Registry'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            {currentTab === 'approved'
-              ? 'Archive of approved candidates awaiting Phase 5 blockchain credential stamping.'
-              : 'Executive review of department-verified academic candidates for official university degree conferral.'}
+            {activeTab === 'students'
+              ? 'Institutional student enrollment, record management, and initial account provisioning.'
+              : activeTab === 'approved'
+              ? 'Archive of approved candidates and generated certificate PDF credentials.'
+              : 'Executive review of department-verified academic candidates for official degree conferral.'}
           </p>
         </div>
 
-        <button
-          onClick={fetchRequests}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors bg-white shadow-xs self-start sm:self-auto cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>{currentTab === 'approved' ? 'Refresh Approved' : 'Refresh Registry'}</span>
-        </button>
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+          {activeTab === 'students' && (
+            <button
+              onClick={() => setShowProvisionModal(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Provision New Student</span>
+            </button>
+          )}
+          <button
+            onClick={fetchData}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors bg-white shadow-xs cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -171,7 +295,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Approved for Official Issuance
+              Approved Degrees
             </div>
             <div className="text-2xl font-extrabold text-emerald-600 mt-1">{approvedCount}</div>
           </div>
@@ -183,248 +307,531 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Total Institutional Records
+              Enrolled Students
             </div>
-            <div className="text-2xl font-extrabold text-[#0B192C] mt-1">{requests.length}</div>
+            <div className="text-2xl font-extrabold text-[#0B192C] mt-1">{students.length}</div>
           </div>
           <div className="p-3 bg-slate-100 text-slate-700 rounded border border-slate-200">
-            <Building className="w-5 h-5" />
+            <Users className="w-5 h-5" />
           </div>
         </div>
       </div>
 
-      {/* Phase 5 Preparation Callout Banner */}
-      <div className="bg-blue-50/60 p-4 rounded-lg border border-blue-200 text-xs text-slate-700 flex items-start gap-3">
-        <Sparkles className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-        <div className="leading-relaxed">
-          <span className="font-bold text-[#0B192C] block">
-            Phase 4 Lifecycle Checkpoint:
-          </span>
-          Requests approved by the Registrar achieve the terminal status of{' '}
-          <span className="font-bold text-emerald-800">APPROVED</span>. In Phase 5, approved candidates will proceed to cryptographic PDF generation, SHA-256 fingerprinting, and on-chain blockchain registration.
-        </div>
+      {/* View Navigation Switcher */}
+      <div className="flex border-b border-slate-200 gap-4 text-xs font-semibold">
+        <button
+          onClick={() => setActiveTab('registry')}
+          className={`pb-2.5 transition-colors border-b-2 cursor-pointer ${
+            activeTab === 'registry'
+              ? 'border-[#0B192C] text-[#0B192C] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Approval Registry ({awaitingApprovalCount})
+        </button>
+        <button
+          onClick={() => setActiveTab('approved')}
+          className={`pb-2.5 transition-colors border-b-2 cursor-pointer ${
+            activeTab === 'approved'
+              ? 'border-[#0B192C] text-[#0B192C] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Approved Candidates ({approvedCount})
+        </button>
+        <button
+          onClick={() => setActiveTab('students')}
+          className={`pb-2.5 transition-colors border-b-2 cursor-pointer ${
+            activeTab === 'students'
+              ? 'border-[#0B192C] text-[#0B192C] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Student Registry & Provisioning ({students.length})
+        </button>
       </div>
 
-      {/* Filter Tabs & Search */}
-      <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
-          {[
-            { id: 'ALL', label: 'All Candidates' },
-            { id: 'DEPARTMENT_VERIFIED', label: `Awaiting Approval (${awaitingApprovalCount})` },
-            { id: 'APPROVED', label: 'Approved' },
-            { id: 'PENDING_VERIFICATION', label: 'Pending Dept' },
-            { id: 'REJECTED', label: 'Rejected' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                statusFilter === tab.id
-                  ? 'bg-[#0B192C] text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative w-full md:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search candidate, roll no, department..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Requests Container: Desktop Table + Mobile Card Transformation */}
-      <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center text-slate-500">
-            <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#0B192C]" />
-            <p className="text-xs font-semibold">Loading Registrar Registry...</p>
-          </div>
-        ) : filteredRequests.length === 0 ? (
-          <div className="p-12 text-center text-slate-500">
-            <Award className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-            <p className="text-sm font-bold text-slate-700">No candidates match search criteria</p>
-            <p className="text-xs text-slate-500 mt-1">
-              All institutional requests in this category have been processed.
-            </p>
-          </div>
-        ) : (
-          <>
-            {/* Desktop Table (Hidden on mobile <768px) */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
-                  <tr>
-                    <th className="p-4">Candidate & Roll No</th>
-                    <th className="p-4">Department & Program</th>
-                    <th className="p-4">Academic Evaluation</th>
-                    <th className="p-4">Verification Milestone</th>
-                    <th className="p-4">Status</th>
-                    <th className="p-4 text-right">Registrar Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {filteredRequests.map((req) => (
-                    <tr key={req.id} className="hover:bg-slate-50/75 transition-colors">
-                      <td className="p-4">
-                        <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
-                        <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
-                          {req.roll_number}
-                        </div>
-                      </td>
-
-                      <td className="p-4">
-                        <div className="text-slate-800 font-semibold">{req.course}</div>
-                        <div className="text-[11px] text-slate-500">{req.department_name}</div>
-                      </td>
-
-                      <td className="p-4">
-                        <div className="font-extrabold text-slate-900">{req.cgpa} CGPA</div>
-                        {req.grade && (
-                          <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
-                            {req.grade}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="p-4">
-                        {req.verified_at ? (
-                          <div className="text-emerald-800 flex items-center gap-1.5 font-semibold text-xs">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                            <span>Dept Verified ({new Date(req.verified_at).toLocaleDateString()})</span>
-                          </div>
-                        ) : (
-                          <div className="text-slate-400 text-xs">Pending Dept Review</div>
-                        )}
-                      </td>
-
-                      <td className="p-4">
-                        <StatusBadge status={req.status} />
-                      </td>
-
-                      <td className="p-4 text-right">
-                        {req.status === 'DEPARTMENT_VERIFIED' ? (
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              onClick={() => handleApprove(req.id)}
-                              disabled={actionLoading}
-                              className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              onClick={() => {
-                                setRejectingRequest(req);
-                                setRejectionReason('');
-                              }}
-                              disabled={actionLoading}
-                              className="px-3.5 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
-                            >
-                              Reject
-                            </button>
-                            <button
-                              onClick={() => setSelectedRequest(req)}
-                              className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
-                              title="Inspect Details"
-                            >
-                              <ChevronRight className="w-4 h-4" />
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setSelectedRequest(req)}
-                            className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
-                          >
-                            View Details
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {/* ======================================================== */}
+      {/* 1. STUDENT REGISTRY & PROVISIONING VIEW */}
+      {/* ======================================================== */}
+      {activeTab === 'students' && (
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
+            <div className="relative w-full sm:w-80">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search student, roll number, email..."
+                className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+              />
             </div>
+            <button
+              onClick={() => setShowProvisionModal(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Enroll Student</span>
+            </button>
+          </div>
 
-            {/* Mobile Card Layout (Visible only on mobile <768px) */}
-            <div className="md:hidden divide-y divide-slate-200">
-              {filteredRequests.map((req) => (
-                <div key={req.id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
-                      <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
-                        {req.roll_number}
-                      </div>
-                    </div>
-                    <StatusBadge status={req.status} />
-                  </div>
+          <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+            {loading ? (
+              <div className="p-12 text-center text-slate-500">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#0B192C]" />
+                <p className="text-xs font-semibold">Loading Student Registry...</p>
+              </div>
+            ) : filteredStudents.length === 0 ? (
+              <div className="p-12 text-center text-slate-500">
+                <GraduationCap className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                <p className="text-sm font-bold text-slate-700">No students enrolled matching criteria</p>
+                <button
+                  onClick={() => setShowProvisionModal(true)}
+                  className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B192C] rounded cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Provision First Student</span>
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
+                    <tr>
+                      <th className="p-4">Student Name & Roll No</th>
+                      <th className="p-4">Email</th>
+                      <th className="p-4">Department & Course</th>
+                      <th className="p-4">Academic Evaluation</th>
+                      <th className="p-4">Cohort Timeline</th>
+                      <th className="p-4 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredStudents.map((stu) => {
+                      const studentName = stu.fullName || stu.full_name || '—';
+                      const rollNumber = stu.rollNumber || stu.roll_number || '—';
+                      const departmentName = stu.departmentName || stu.department_name || '—';
+                      const admissionYear = stu.admissionYear ?? stu.admission_year ?? '—';
+                      const graduationYear = stu.graduationYear ?? stu.graduation_year ?? '—';
 
-                  <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
-                    <div>
-                      <span className="text-slate-400 text-[10px] font-bold block">Department</span>
-                      <span className="text-slate-800 font-semibold truncate block">{req.department_name}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 text-[10px] font-bold block">Academic Standing</span>
-                      <span className="font-bold text-slate-900">{req.cgpa} CGPA {req.grade && `(${req.grade})`}</span>
-                    </div>
-                  </div>
+                      return (
+                        <tr key={stu.id} className="hover:bg-slate-50/75 transition-colors">
+                          <td className="p-4">
+                            <div className="font-bold text-slate-900 text-sm">{studentName}</div>
+                            <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                              {rollNumber}
+                            </div>
+                          </td>
+                          <td className="p-4 text-slate-600 font-mono-crypto">{stu.email}</td>
+                          <td className="p-4">
+                            <div className="font-semibold text-slate-800">{stu.course}</div>
+                            <div className="text-[11px] text-slate-500">{departmentName}</div>
+                          </td>
+                          <td className="p-4">
+                            <div className="font-extrabold text-slate-900">{stu.cgpa} CGPA</div>
+                            {stu.grade && (
+                              <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
+                                {stu.grade}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-4 text-slate-600">
+                            {admissionYear} – {graduationYear}
+                          </td>
+                          <td className="p-4 text-right">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Enrolled
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
-                  {req.verified_at && (
-                    <div className="flex items-center gap-1.5 text-xs text-emerald-800 font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      <span>Dept Verified ({new Date(req.verified_at).toLocaleDateString()})</span>
-                    </div>
-                  )}
+      {/* ======================================================== */}
+      {/* 2. APPROVAL REGISTRY & APPROVED CANDIDATES VIEW */}
+      {/* ======================================================== */}
+      {(activeTab === 'registry' || activeTab === 'approved') && (
+        <>
+          {/* Phase 5 Preparation Callout Banner */}
+          <div className="bg-blue-50/60 p-4 rounded-lg border border-blue-200 text-xs text-slate-700 flex items-start gap-3">
+            <Sparkles className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+            <div className="leading-relaxed">
+              <span className="font-bold text-[#0B192C] block">
+                Standardized Certificate PDF Issuance:
+              </span>
+              Approved requests produce a high-fidelity diploma PDF with embedded QR verification code and deterministic SHA-256 registered on the ledger.
+            </div>
+          </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-slate-400">
-                      {new Date(req.created_at).toLocaleDateString()}
-                    </span>
-
-                    {req.status === 'DEPARTMENT_VERIFIED' ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleApprove(req.id)}
-                          disabled={actionLoading}
-                          className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          onClick={() => {
-                            setRejectingRequest(req);
-                            setRejectionReason('');
-                          }}
-                          disabled={actionLoading}
-                          className="px-3.5 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => setSelectedRequest(req)}
-                        className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300"
-                      >
-                        View Details
-                      </button>
-                    )}
-                  </div>
-                </div>
+          {/* Filter Tabs & Search */}
+          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+            <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
+              {[
+                { id: 'ALL', label: 'All Candidates' },
+                { id: 'DEPARTMENT_VERIFIED', label: `Awaiting Approval (${awaitingApprovalCount})` },
+                { id: 'APPROVED', label: 'Approved' },
+                { id: 'PENDING_VERIFICATION', label: 'Pending Dept' },
+                { id: 'REJECTED', label: 'Rejected' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    statusFilter === tab.id
+                      ? 'bg-[#0B192C] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
               ))}
             </div>
-          </>
-        )}
-      </div>
+
+            <div className="relative w-full md:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search candidate, roll no, department..."
+                className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Requests Container: Desktop Table */}
+          <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+            {loading ? (
+              <div className="p-12 text-center text-slate-500">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#0B192C]" />
+                <p className="text-xs font-semibold">Loading Registrar Registry...</p>
+              </div>
+            ) : filteredRequests.length === 0 ? (
+              <div className="p-12 text-center text-slate-500">
+                <Award className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                <p className="text-sm font-bold text-slate-700">No candidates match search criteria</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  All institutional requests in this category have been processed.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
+                    <tr>
+                      <th className="p-4">Candidate & Roll No</th>
+                      <th className="p-4">Department & Program</th>
+                      <th className="p-4">Academic Evaluation</th>
+                      <th className="p-4">Verification Milestone</th>
+                      <th className="p-4">Status</th>
+                      <th className="p-4 text-right">Registrar Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredRequests.map((req) => (
+                      <tr key={req.id} className="hover:bg-slate-50/75 transition-colors">
+                        <td className="p-4">
+                          <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
+                          <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                            {req.roll_number}
+                          </div>
+                        </td>
+
+                        <td className="p-4">
+                          <div className="text-slate-800 font-semibold">{req.course}</div>
+                          <div className="text-[11px] text-slate-500">{req.department_name}</div>
+                        </td>
+
+                        <td className="p-4">
+                          <div className="font-extrabold text-slate-900">{req.cgpa} CGPA</div>
+                          {req.grade && (
+                            <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
+                              {req.grade}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="p-4">
+                          {req.verified_at ? (
+                            <div className="text-emerald-800 flex items-center gap-1.5 font-semibold text-xs">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Dept Verified ({new Date(req.verified_at).toLocaleDateString()})</span>
+                            </div>
+                          ) : (
+                            <div className="text-slate-400 text-xs">Pending Dept Review</div>
+                          )}
+                        </td>
+
+                        <td className="p-4">
+                          <StatusBadge status={req.status} />
+                        </td>
+
+                        <td className="p-4 text-right">
+                          {req.status === 'DEPARTMENT_VERIFIED' ? (
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                onClick={() => handleApprove(req.id)}
+                                disabled={actionLoading}
+                                className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setRejectingRequest(req);
+                                  setRejectionReason('');
+                                }}
+                                disabled={actionLoading}
+                                className="px-3.5 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                              <button
+                                onClick={() => setSelectedRequest(req)}
+                                className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
+                                title="Inspect Details"
+                              >
+                                <ChevronRight className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ) : req.status === 'APPROVED' ? (
+                            <div className="flex items-center justify-end gap-2">
+                              {req.certificate_id || req.issued_certificate_id ? (
+                                <button
+                                  onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                  title="Download Generated Certificate PDF"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>Download PDF</span>
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => handleGenerateCertificate(req.id)}
+                                  disabled={actionLoading}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                  title="Generate Official Diploma PDF"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                                  <span>Generate PDF</span>
+                                </button>
+                              )}
+                              <button
+                                onClick={() => setSelectedRequest(req)}
+                                className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
+                                title="Inspect Details"
+                              >
+                                <ChevronRight className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setSelectedRequest(req)}
+                              className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
+                            >
+                              View Details
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Provision Student Modal */}
+      {showProvisionModal && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-slate-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-[#0B192C]" />
+                <h3 className="font-serif-academic text-lg font-bold text-[#0B192C]">
+                  Provision New Student Account
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowProvisionModal(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleProvisionStudent} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Student Full Name <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={provisionForm.fullName}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, fullName: e.target.value })}
+                    placeholder="e.g. Priya Sharma"
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    University Roll Number <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={provisionForm.rollNumber}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, rollNumber: e.target.value })}
+                    placeholder="e.g. 2022-CSE-088"
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] font-mono-crypto outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Student Email <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={provisionForm.email}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, email: e.target.value })}
+                    placeholder="e.g. priya.sharma@student.nit.local"
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Initial Password <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={provisionForm.password}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, password: e.target.value })}
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] font-mono-crypto outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Department <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  required
+                  value={provisionForm.departmentId}
+                  onChange={(e) => setProvisionForm({ ...provisionForm, departmentId: e.target.value })}
+                  className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none bg-white"
+                >
+                  {departments.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name} ({dept.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Degree Course / Program
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={provisionForm.course}
+                  onChange={(e) => setProvisionForm({ ...provisionForm, course: e.target.value })}
+                  className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Admission Year
+                  </label>
+                  <input
+                    type="number"
+                    value={provisionForm.admissionYear}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, admissionYear: parseInt(e.target.value) || 2022 })}
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Graduation Year
+                  </label>
+                  <input
+                    type="number"
+                    value={provisionForm.graduationYear}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, graduationYear: parseInt(e.target.value) || 2026 })}
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    CGPA
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={provisionForm.cgpa}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, cgpa: parseFloat(e.target.value) || 0 })}
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Grade
+                  </label>
+                  <input
+                    type="text"
+                    value={provisionForm.grade}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, grade: e.target.value })}
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowProvisionModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={provisioningLoading}
+                  className="px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {provisioningLoading ? 'Enrolling...' : 'Enroll & Provision Student'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Rejection Modal */}
       {rejectingRequest && (
@@ -576,6 +983,27 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                   >
                     Reject
                   </button>
+                </div>
+              ) : selectedRequest.status === 'APPROVED' ? (
+                <div className="flex gap-2">
+                  {selectedRequest.certificate_id || selectedRequest.issued_certificate_id ? (
+                    <button
+                      onClick={() => handleDownloadCertificate(selectedRequest.certificate_id || selectedRequest.issued_certificate_id, selectedRequest.roll_number)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded shadow-xs cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Certificate PDF</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleGenerateCertificate(selectedRequest.id)}
+                      disabled={actionLoading}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Generate Certificate PDF</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div />
