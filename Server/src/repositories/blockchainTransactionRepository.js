@@ -1,4 +1,4 @@
-const db = require('../config/db');
+﻿const db = require('../config/db');
 
 const blockchainTransactionRepository = {
   async findById(id) {
@@ -28,7 +28,7 @@ const blockchainTransactionRepository = {
     return rows[0] || null;
   },
 
-  async create({ certificate_id, tx_type, transaction_hash, wallet_address, block_number, confirmations = 0, status = 'PENDING', error_message }, client = db) {
+  async create({ certificate_id, tx_type, transaction_hash, wallet_address, block_number, confirmations = 0, status = 'PENDING', error_message }) {
     const query = `
       INSERT INTO blockchain_transactions (
         certificate_id, tx_type, transaction_hash, wallet_address,
@@ -37,7 +37,7 @@ const blockchainTransactionRepository = {
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *;
     `;
-    const { rows } = await client.query(query, [
+    const { rows } = await db.query(query, [
       certificate_id,
       tx_type,
       transaction_hash,
@@ -50,7 +50,7 @@ const blockchainTransactionRepository = {
     return rows[0];
   },
 
-  async updateStatus(transactionHash, { status, block_number, confirmations, error_message, confirmed_at }, client = db) {
+  async updateStatus(transactionHash, { status, block_number, confirmations, error_message, confirmed_at }) {
     const query = `
       UPDATE blockchain_transactions
       SET status = $2,
@@ -61,7 +61,7 @@ const blockchainTransactionRepository = {
       WHERE transaction_hash = $1
       RETURNING *;
     `;
-    const { rows } = await client.query(query, [
+    const { rows } = await db.query(query, [
       transactionHash,
       status,
       block_number || null,

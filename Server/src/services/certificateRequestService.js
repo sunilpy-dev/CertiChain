@@ -24,41 +24,6 @@ const certificateRequestService = {
       throw error;
     }
 
-    // Check for existing active (non-rejected) requests for this student
-    const existingRequests = await certificateRequestRepository.findByStudentId(studentProfile.id);
-    const activeRequest = existingRequests.find((r) => r.status !== 'REJECTED');
-
-    if (activeRequest) {
-      let message;
-      let code;
-      switch (activeRequest.status) {
-        case 'PENDING_VERIFICATION':
-          message = 'You already have an active degree certificate request currently awaiting department verification.';
-          code = 'EXISTING_REQUEST_PENDING_VERIFICATION';
-          break;
-        case 'DEPARTMENT_VERIFIED':
-          message = 'Your degree certificate request has been verified by your department and is awaiting executive registrar approval.';
-          code = 'EXISTING_REQUEST_DEPARTMENT_VERIFIED';
-          break;
-        case 'APPROVED':
-          message = 'Your degree certificate request is approved and is currently awaiting final cryptographic blockchain registration.';
-          code = 'EXISTING_REQUEST_APPROVED';
-          break;
-        case 'ISSUED':
-          message = 'Your official degree certificate has already been issued on the blockchain. You cannot submit another request.';
-          code = 'CERTIFICATE_ALREADY_ISSUED';
-          break;
-        default:
-          message = `You already have an active certificate request in progress (Status: ${activeRequest.status}).`;
-          code = 'ACTIVE_REQUEST_EXISTS';
-          break;
-      }
-      const error = new Error(message);
-      error.status = 409;
-      error.code = code;
-      throw error;
-    }
-
     const newRequest = await certificateRequestRepository.create({
       student_id: studentProfile.id,
       department_id: studentProfile.department_id,

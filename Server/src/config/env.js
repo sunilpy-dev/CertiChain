@@ -1,4 +1,4 @@
-const dotenv = require('dotenv');
+﻿const dotenv = require('dotenv');
 const path = require('path');
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -20,8 +20,7 @@ const config = {
   },
   blockchain: {
     rpcUrl: process.env.BLOCKCHAIN_RPC_URL || 'http://127.0.0.1:8545',
-    contractAddress: process.env.CONTRACT_ADDRESS || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
-    chainId: parseInt(process.env.BLOCKCHAIN_CHAIN_ID, 10) || 31337,
+    contractAddress: process.env.CONTRACT_ADDRESS || '',
   },
   storage: {
     certificatesDir: path.resolve(__dirname, '../../storage/certificates'),

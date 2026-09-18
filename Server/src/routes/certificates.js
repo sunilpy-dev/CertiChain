@@ -36,11 +36,4 @@ router.get(
   certificateController.downloadCertificate
 );
 
-// Record confirmed on-chain blockchain transaction
-router.post(
-  '/:certificateId/record-blockchain-tx',
-  authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']),
-  certificateController.recordBlockchainIssuance
-);
-
 module.exports = router;

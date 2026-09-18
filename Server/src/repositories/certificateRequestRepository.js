@@ -9,25 +9,14 @@ const certificateRequestRepository = {
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name, d.code AS department_code,
              i.name AS institution_name,
-             COALESCE(c.id, cr.certificate_id) AS certificate_id,
              c.certificate_id AS issued_certificate_id,
-             c.certificate_hash,
-             c.status AS certificate_status,
-             c.issued_at AS certificate_issued_at,
-             c.created_at AS certificate_generated_at,
-             bt.transaction_hash,
-             bt.wallet_address AS issuer_wallet_address,
-             bt.block_number,
-             bt.status AS tx_status,
-             bt.confirmed_at AS tx_confirmed_at,
-             bt.created_at AS tx_created_at
+             c.status AS certificate_status
       FROM certificate_requests cr
       JOIN student_profiles sp ON cr.student_id = sp.id
       JOIN users u ON sp.user_id = u.id
       JOIN departments d ON cr.department_id = d.id
       JOIN institutions i ON sp.institution_id = i.id
-      LEFT JOIN certificates c ON (cr.certificate_id = c.id OR (cr.certificate_id IS NULL AND c.request_id = cr.id))
-      LEFT JOIN blockchain_transactions bt ON (c.id = bt.certificate_id AND bt.status = 'CONFIRMED')
+      LEFT JOIN certificates c ON cr.certificate_id = c.id
       WHERE cr.id = $1;
     `;
     const { rows } = await db.query(query, [id]);
@@ -37,30 +26,12 @@ const certificateRequestRepository = {
   async findByStudentId(studentId) {
     const query = `
       SELECT cr.*, 
-             sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
-             sp.admission_year, sp.graduation_year,
-             u.full_name AS student_name, u.email AS student_email,
-             d.name AS department_name, d.code AS department_code,
-             i.name AS institution_name,
-             COALESCE(c.id, cr.certificate_id) AS certificate_id,
+             d.name AS department_name,
              c.certificate_id AS issued_certificate_id,
-             c.certificate_hash,
-             c.status AS certificate_status,
-             c.issued_at AS certificate_issued_at,
-             c.created_at AS certificate_generated_at,
-             bt.transaction_hash,
-             bt.wallet_address AS issuer_wallet_address,
-             bt.block_number,
-             bt.status AS tx_status,
-             bt.confirmed_at AS tx_confirmed_at,
-             bt.created_at AS tx_created_at
+             c.status AS certificate_status
       FROM certificate_requests cr
-      JOIN student_profiles sp ON cr.student_id = sp.id
-      JOIN users u ON sp.user_id = u.id
       JOIN departments d ON cr.department_id = d.id
-      JOIN institutions i ON sp.institution_id = i.id
-      LEFT JOIN certificates c ON (cr.certificate_id = c.id OR (cr.certificate_id IS NULL AND c.request_id = cr.id))
-      LEFT JOIN blockchain_transactions bt ON (c.id = bt.certificate_id AND bt.status = 'CONFIRMED')
+      LEFT JOIN certificates c ON cr.certificate_id = c.id
       WHERE cr.student_id = $1
       ORDER BY cr.created_at DESC;
     `;
@@ -74,27 +45,11 @@ const certificateRequestRepository = {
              sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
              sp.admission_year, sp.graduation_year,
              u.full_name AS student_name, u.email AS student_email,
-             d.name AS department_name, d.code AS department_code,
-             i.name AS institution_name,
-             COALESCE(c.id, cr.certificate_id) AS certificate_id,
-             c.certificate_id AS issued_certificate_id,
-             c.certificate_hash,
-             c.status AS certificate_status,
-             c.issued_at AS certificate_issued_at,
-             c.created_at AS certificate_generated_at,
-             bt.transaction_hash,
-             bt.wallet_address AS issuer_wallet_address,
-             bt.block_number,
-             bt.status AS tx_status,
-             bt.confirmed_at AS tx_confirmed_at,
-             bt.created_at AS tx_created_at
+             d.name AS department_name
       FROM certificate_requests cr
       JOIN student_profiles sp ON cr.student_id = sp.id
       JOIN users u ON sp.user_id = u.id
       JOIN departments d ON cr.department_id = d.id
-      JOIN institutions i ON sp.institution_id = i.id
-      LEFT JOIN certificates c ON (cr.certificate_id = c.id OR (cr.certificate_id IS NULL AND c.request_id = cr.id))
-      LEFT JOIN blockchain_transactions bt ON (c.id = bt.certificate_id AND bt.status = 'CONFIRMED')
       WHERE cr.department_id = $1
     `;
     const params = [departmentId];
@@ -114,27 +69,11 @@ const certificateRequestRepository = {
              sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
              sp.admission_year, sp.graduation_year,
              u.full_name AS student_name, u.email AS student_email,
-             d.name AS department_name, d.code AS department_code,
-             i.name AS institution_name,
-             COALESCE(c.id, cr.certificate_id) AS certificate_id,
-             c.certificate_id AS issued_certificate_id,
-             c.certificate_hash,
-             c.status AS certificate_status,
-             c.issued_at AS certificate_issued_at,
-             c.created_at AS certificate_generated_at,
-             bt.transaction_hash,
-             bt.wallet_address AS issuer_wallet_address,
-             bt.block_number,
-             bt.status AS tx_status,
-             bt.confirmed_at AS tx_confirmed_at,
-             bt.created_at AS tx_created_at
+             d.name AS department_name
       FROM certificate_requests cr
       JOIN student_profiles sp ON cr.student_id = sp.id
       JOIN users u ON sp.user_id = u.id
       JOIN departments d ON cr.department_id = d.id
-      JOIN institutions i ON sp.institution_id = i.id
-      LEFT JOIN certificates c ON (cr.certificate_id = c.id OR (cr.certificate_id IS NULL AND c.request_id = cr.id))
-      LEFT JOIN blockchain_transactions bt ON (c.id = bt.certificate_id AND bt.status = 'CONFIRMED')
       WHERE sp.institution_id = $1
     `;
     const params = [institutionId];

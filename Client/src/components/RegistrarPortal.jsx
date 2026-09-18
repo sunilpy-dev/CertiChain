@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
-import { web3Service } from '../services/web3Service';
 import { StatusBadge } from './StatusBadge';
 import {
   ShieldCheck,
@@ -20,11 +19,6 @@ import {
   Plus,
   UserPlus,
   Users,
-  Blocks,
-  ExternalLink,
-  Cpu,
-  Wallet,
-  Check,
 } from 'lucide-react';
 
 export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
@@ -40,16 +34,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const [rejectionReason, setRejectionReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
-
-  // Blockchain Issuance Progress Modal State
-  const [blockchainModal, setBlockchainModal] = useState({
-    open: false,
-    request: null,
-    step: 'IDLE', // 'CONNECTING' | 'SIGNING' | 'MINING' | 'VERIFYING' | 'SYNCING' | 'SUCCESS' | 'ERROR'
-    message: '',
-    txData: null,
-    error: null,
-  });
 
   // Student Provisioning Modal State
   const [showProvisionModal, setShowProvisionModal] = useState(false);
@@ -70,7 +54,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   useEffect(() => {
     setActiveTab(currentTab);
     if (currentTab === 'approved') {
-      setStatusFilter('ALL');
+      setStatusFilter('APPROVED');
     } else if (currentTab === 'registry') {
       setStatusFilter('DEPARTMENT_VERIFIED');
     }
@@ -142,88 +126,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       await api.downloadCertificatePdf(certId, `Certificate-${rollNumber || certId}.pdf`);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
-    }
-  };
-
-  const handleRegisterOnBlockchain = async (req) => {
-    setActionLoading(true);
-    setFeedback(null);
-    setBlockchainModal({
-      open: true,
-      request: req,
-      step: 'CONNECTING',
-      message: 'Checking MetaMask wallet and network...',
-      txData: null,
-      error: null,
-    });
-
-    try {
-      const certId = req.issued_certificate_id || req.certificate_id;
-      let certHash = req.certificate_hash;
-
-      if (!certHash) {
-        setBlockchainModal((prev) => ({ ...prev, message: 'Retrieving certificate hash from registry...' }));
-        const certRes = await api.getCertificateById(certId);
-        certHash = certRes?.certificate?.certificate_hash;
-      }
-
-      if (!certHash) {
-        throw new Error('Certificate cryptographic SHA-256 hash not found.');
-      }
-
-      const txResult = await web3Service.issueCertificateOnChain(
-        certId,
-        certHash,
-        (statusMsg) => {
-          setBlockchainModal((prev) => ({
-            ...prev,
-            message: statusMsg,
-            step: statusMsg.includes('signature')
-              ? 'SIGNING'
-              : statusMsg.includes('Mining') || statusMsg.includes('broadcast')
-              ? 'MINING'
-              : statusMsg.includes('Verifying')
-              ? 'VERIFYING'
-              : 'CONNECTING',
-          }));
-        }
-      );
-
-      setBlockchainModal((prev) => ({
-        ...prev,
-        step: 'SYNCING',
-        message: 'Synchronizing on-chain record with institutional registry...',
-      }));
-
-      await api.recordBlockchainIssuance(certId, {
-        transactionHash: txResult.transactionHash,
-        walletAddress: txResult.walletAddress,
-        blockNumber: txResult.blockNumber,
-        confirmations: 1,
-      });
-
-      setBlockchainModal((prev) => ({
-        ...prev,
-        step: 'SUCCESS',
-        message: `Certificate ${certId} successfully registered on blockchain!`,
-        txData: txResult,
-      }));
-
-      setFeedback({
-        type: 'success',
-        message: `Degree Certificate (${certId}) successfully registered on Blockchain! Tx: ${txResult.transactionHash.slice(0, 10)}... (Block #${txResult.blockNumber})`,
-      });
-
-      fetchData();
-    } catch (err) {
-      setBlockchainModal((prev) => ({
-        ...prev,
-        step: 'ERROR',
-        error: err.message || 'Blockchain registration failed.',
-      }));
-      setFeedback({ type: 'error', message: err.message });
-    } finally {
-      setActionLoading(false);
     }
   };
 
@@ -310,8 +212,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
 
   const awaitingApprovalCount = requests.filter((r) => r.status === 'DEPARTMENT_VERIFIED').length;
   const approvedCount = requests.filter((r) => r.status === 'APPROVED').length;
-  const issuedCount = requests.filter((r) => r.status === 'ISSUED').length;
-  const totalApprovedAndIssuedCount = approvedCount + issuedCount;
 
   return (
     <div className="space-y-6">
@@ -329,14 +229,14 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
             {activeTab === 'students'
               ? 'Student Academic Registry & Provisioning'
               : activeTab === 'approved'
-              ? 'Approved & Issued Credentials Registry'
+              ? 'Approved Candidates Registry'
               : 'Degree Issuance & Approval Registry'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             {activeTab === 'students'
               ? 'Institutional student enrollment, record management, and initial account provisioning.'
               : activeTab === 'approved'
-              ? 'Portfolio of officially approved candidates, generated certificate PDFs, and blockchain-anchored credentials.'
+              ? 'Archive of approved candidates and generated certificate PDF credentials.'
               : 'Executive review of department-verified academic candidates for official degree conferral.'}
           </p>
         </div>
@@ -395,14 +295,9 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Approved & Issued Degrees
+              Approved Degrees
             </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-extrabold text-emerald-600">{totalApprovedAndIssuedCount}</span>
-              <span className="text-[11px] text-slate-500 font-medium">
-                ({approvedCount} approved • {issuedCount} on-chain)
-              </span>
-            </div>
+            <div className="text-2xl font-extrabold text-emerald-600 mt-1">{approvedCount}</div>
           </div>
           <div className="p-3 bg-emerald-50 text-emerald-700 rounded border border-emerald-200/60">
             <ShieldCheck className="w-5 h-5" />
@@ -442,7 +337,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Approved & Issued Candidates ({totalApprovedAndIssuedCount})
+          Approved Candidates ({approvedCount})
         </button>
         <button
           onClick={() => setActiveTab('students')}
@@ -582,8 +477,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               {[
                 { id: 'ALL', label: 'All Candidates' },
                 { id: 'DEPARTMENT_VERIFIED', label: `Awaiting Approval (${awaitingApprovalCount})` },
-                { id: 'APPROVED', label: `Approved (${approvedCount})` },
-                { id: 'ISSUED', label: `Blockchain Registered (${issuedCount})` },
+                { id: 'APPROVED', label: 'Approved' },
                 { id: 'PENDING_VERIFICATION', label: 'Pending Dept' },
                 { id: 'REJECTED', label: 'Rejected' },
               ].map((tab) => (
@@ -636,7 +530,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                       <th className="p-4">Candidate & Roll No</th>
                       <th className="p-4">Department & Program</th>
                       <th className="p-4">Academic Evaluation</th>
-                      <th className="p-4">Lifecycle Milestone & Timestamp</th>
+                      <th className="p-4">Verification Milestone</th>
                       <th className="p-4">Status</th>
                       <th className="p-4 text-right">Registrar Action</th>
                     </tr>
@@ -666,57 +560,13 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                         </td>
 
                         <td className="p-4">
-                          {req.status === 'ISSUED' ? (
-                            <div className="text-purple-900 flex items-center gap-1.5 font-semibold text-xs">
-                              <Blocks className="w-4 h-4 text-purple-600 shrink-0" />
-                              <div>
-                                <span>Issued on Blockchain</span>
-                                <div className="text-[11px] text-slate-500 font-normal">
-                                  {req.certificate_issued_at || req.tx_confirmed_at
-                                    ? new Date(req.certificate_issued_at || req.tx_confirmed_at).toLocaleString()
-                                    : req.approved_at
-                                    ? new Date(req.approved_at).toLocaleDateString()
-                                    : 'Confirmed'}
-                                </div>
-                              </div>
-                            </div>
-                          ) : req.status === 'APPROVED' ? (
-                            <div className="text-emerald-900 flex items-center gap-1.5 font-semibold text-xs">
+                          {req.verified_at ? (
+                            <div className="text-emerald-800 flex items-center gap-1.5 font-semibold text-xs">
                               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                              <div>
-                                <span>Approved by Registrar</span>
-                                <div className="text-[11px] text-slate-500 font-normal">
-                                  {req.approved_at ? new Date(req.approved_at).toLocaleString() : 'Approved'}
-                                </div>
-                              </div>
-                            </div>
-                          ) : req.verified_at ? (
-                            <div className="text-blue-900 flex items-center gap-1.5 font-semibold text-xs">
-                              <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-                              <div>
-                                <span>Dept Verified</span>
-                                <div className="text-[11px] text-slate-500 font-normal">
-                                  {new Date(req.verified_at).toLocaleString()}
-                                </div>
-                              </div>
-                            </div>
-                          ) : req.status === 'REJECTED' ? (
-                            <div className="text-rose-900 flex items-center gap-1.5 font-semibold text-xs">
-                              <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                              <div>
-                                <span>Request Rejected</span>
-                                <div className="text-[11px] text-slate-500 font-normal">
-                                  {req.updated_at ? new Date(req.updated_at).toLocaleDateString() : 'Concluded'}
-                                </div>
-                              </div>
+                              <span>Dept Verified ({new Date(req.verified_at).toLocaleDateString()})</span>
                             </div>
                           ) : (
-                            <div className="text-slate-500 text-xs">
-                              <div>Requested</div>
-                              <div className="text-[11px] text-slate-400">
-                                {req.created_at ? new Date(req.created_at).toLocaleDateString() : 'Pending'}
-                              </div>
-                            </div>
+                            <div className="text-slate-400 text-xs">Pending Dept Review</div>
                           )}
                         </td>
 
@@ -755,25 +605,14 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                           ) : req.status === 'APPROVED' ? (
                             <div className="flex items-center justify-end gap-2">
                               {req.certificate_id || req.issued_certificate_id ? (
-                                <>
-                                  <button
-                                    onClick={() => handleRegisterOnBlockchain(req)}
-                                    disabled={actionLoading}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-purple-900 hover:bg-purple-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                                    title="Register Cryptographic Proof on Blockchain"
-                                  >
-                                    <Blocks className="w-3.5 h-3.5 text-purple-300" />
-                                    <span>Register on Blockchain</span>
-                                  </button>
-                                  <button
-                                    onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
-                                    title="Download Generated Certificate PDF"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>Download PDF</span>
-                                  </button>
-                                </>
+                                <button
+                                  onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                  title="Download Generated Certificate PDF"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>Download PDF</span>
+                                </button>
                               ) : (
                                 <button
                                   onClick={() => handleGenerateCertificate(req.id)}
@@ -785,28 +624,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                   <span>Generate PDF</span>
                                 </button>
                               )}
-                              <button
-                                onClick={() => setSelectedRequest(req)}
-                                className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
-                                title="Inspect Details"
-                              >
-                                <ChevronRight className="w-4 h-4" />
-                              </button>
-                            </div>
-                          ) : req.status === 'ISSUED' ? (
-                            <div className="flex items-center justify-end gap-2">
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-bold text-[11px] text-purple-900 bg-purple-50 border border-purple-200 shadow-2xs">
-                                <Blocks className="w-3.5 h-3.5 text-purple-600" />
-                                <span>Blockchain Registered</span>
-                              </span>
-                              <button
-                                onClick={() => handleDownloadCertificate(req.issued_certificate_id || req.certificate_id || req.id, req.roll_number)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
-                                title="Download Officially Issued Certificate PDF"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>Download PDF</span>
-                              </button>
                               <button
                                 onClick={() => setSelectedRequest(req)}
                                 className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
@@ -1113,147 +930,24 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 </div>
               </div>
 
-              {/* Certificate Lifecycle Timeline */}
-              <div className="p-4 bg-slate-50 rounded-lg border border-slate-200 space-y-3">
-                <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-[#0B192C]" />
-                  <span>Certificate Lifecycle Timeline</span>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  {/* Step 1: Request Submitted */}
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-bold text-slate-800">1. Request Submitted</div>
-                      <div className="text-[11px] text-slate-500">
-                        {selectedRequest.created_at ? new Date(selectedRequest.created_at).toLocaleString() : '—'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Step 2: Department Verification */}
-                  <div className="flex items-start gap-2.5">
-                    {selectedRequest.verified_at ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    ) : selectedRequest.status === 'REJECTED' ? (
-                      <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                    ) : (
-                      <Clock className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <div className="font-bold text-slate-800">2. Department Verification</div>
-                      <div className="text-[11px] text-slate-500">
-                        {selectedRequest.verified_at
-                          ? new Date(selectedRequest.verified_at).toLocaleString()
-                          : selectedRequest.status === 'REJECTED'
-                          ? 'Review concluded'
-                          : 'Pending evaluation by Department Officer'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Step 3: Registrar Approval */}
-                  <div className="flex items-start gap-2.5">
-                    {selectedRequest.approved_at ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    ) : selectedRequest.status === 'REJECTED' ? (
-                      <XCircle className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                    ) : (
-                      <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <div className="font-bold text-slate-800">3. Registrar Approval</div>
-                      <div className="text-[11px] text-slate-500">
-                        {selectedRequest.approved_at
-                          ? new Date(selectedRequest.approved_at).toLocaleString()
-                          : selectedRequest.status === 'DEPARTMENT_VERIFIED'
-                          ? 'Awaiting Registrar Approval'
-                          : 'Pending prerequisites'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Step 4: PDF Generated */}
-                  <div className="flex items-start gap-2.5">
-                    {(selectedRequest.certificate_id || selectedRequest.issued_certificate_id || selectedRequest.certificate_generated_at || selectedRequest.status === 'ISSUED') ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    ) : (
-                      <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <div className="font-bold text-slate-800">4. Diploma PDF Generated</div>
-                      <div className="text-[11px] text-slate-500">
-                        {selectedRequest.certificate_generated_at
-                          ? new Date(selectedRequest.certificate_generated_at).toLocaleString()
-                          : (selectedRequest.certificate_id || selectedRequest.issued_certificate_id)
-                          ? (selectedRequest.updated_at ? new Date(selectedRequest.updated_at).toLocaleString() : 'Generated')
-                          : selectedRequest.status === 'ISSUED'
-                          ? (selectedRequest.certificate_issued_at || selectedRequest.tx_confirmed_at
-                              ? new Date(selectedRequest.certificate_issued_at || selectedRequest.tx_confirmed_at).toLocaleString()
-                              : 'Generated')
-                          : selectedRequest.status === 'APPROVED'
-                          ? 'Ready for PDF generation'
-                          : 'Pending approval'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Step 5: Blockchain Registration */}
-                  <div className="flex items-start gap-2.5">
-                    {selectedRequest.status === 'ISSUED' ? (
-                      <Blocks className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
-                    ) : (
-                      <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <div className="font-bold text-slate-800">5. Hardhat Blockchain Issuance</div>
-                      <div className="text-[11px] text-slate-500">
-                        {selectedRequest.status === 'ISSUED'
-                          ? selectedRequest.certificate_issued_at || selectedRequest.tx_confirmed_at
-                            ? new Date(selectedRequest.certificate_issued_at || selectedRequest.tx_confirmed_at).toLocaleString()
-                            : selectedRequest.updated_at
-                            ? new Date(selectedRequest.updated_at).toLocaleString()
-                            : 'Confirmed on Blockchain'
-                          : (selectedRequest.certificate_id || selectedRequest.issued_certificate_id)
-                          ? 'Ready for MetaMask Blockchain Issuance'
-                          : 'Pending PDF generation'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+              <div>
+                <span className="text-slate-400 uppercase text-[10px] font-bold block mb-1">
+                  Lifecycle State
+                </span>
+                <StatusBadge status={selectedRequest.status} />
               </div>
 
-              {/* Cryptographic & Blockchain Fingerprint Info */}
-              {(selectedRequest.certificate_id || selectedRequest.issued_certificate_id) && (
-                <div className="p-3.5 bg-slate-900 rounded text-slate-100 space-y-2 border border-slate-700">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      Cryptographic Diploma Record
-                    </span>
-                    <span className="font-mono-crypto text-[11px] font-bold text-slate-200">
-                      {selectedRequest.issued_certificate_id || selectedRequest.certificate_id}
-                    </span>
-                  </div>
+              {selectedRequest.verified_at && (
+                <div className="p-3 bg-emerald-50 rounded border border-emerald-200 text-emerald-900">
+                  <span className="font-bold block">Department Verification Timestamp:</span>
+                  <span className="text-[11px]">{new Date(selectedRequest.verified_at).toLocaleString()}</span>
+                </div>
+              )}
 
-                  {selectedRequest.certificate_hash && (
-                    <div className="text-[10px] font-mono-crypto text-slate-400 break-all">
-                      <span className="text-slate-500 font-bold block">SHA-256 PDF Hash:</span>
-                      0x{selectedRequest.certificate_hash.toLowerCase()}
-                    </div>
-                  )}
-
-                  {selectedRequest.transaction_hash && (
-                    <div className="pt-2 border-t border-slate-800 text-[10px] font-mono-crypto text-purple-300 space-y-0.5">
-                      <div className="flex items-center gap-1 text-purple-400 font-bold">
-                        <Blocks className="w-3 h-3" />
-                        <span>Hardhat Blockchain Issuance Proof</span>
-                      </div>
-                      <div className="break-all"><span className="text-slate-400">Tx:</span> {selectedRequest.transaction_hash}</div>
-                      <div><span className="text-slate-400">Block:</span> #{selectedRequest.block_number}</div>
-                    </div>
-                  )}
+              {selectedRequest.approved_at && (
+                <div className="p-3 bg-purple-50 rounded border border-purple-200 text-purple-900">
+                  <span className="font-bold block">Registrar Approval Timestamp:</span>
+                  <span className="text-[11px]">{new Date(selectedRequest.approved_at).toLocaleString()}</span>
                 </div>
               )}
 
@@ -1293,27 +987,13 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               ) : selectedRequest.status === 'APPROVED' ? (
                 <div className="flex gap-2">
                   {selectedRequest.certificate_id || selectedRequest.issued_certificate_id ? (
-                    <>
-                      <button
-                        onClick={() => {
-                          const reqToIssue = selectedRequest;
-                          setSelectedRequest(null);
-                          handleRegisterOnBlockchain(reqToIssue);
-                        }}
-                        disabled={actionLoading}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-purple-900 hover:bg-purple-800 rounded shadow-xs cursor-pointer"
-                      >
-                        <Blocks className="w-3.5 h-3.5 text-purple-300" />
-                        <span>Register on Blockchain</span>
-                      </button>
-                      <button
-                        onClick={() => handleDownloadCertificate(selectedRequest.certificate_id || selectedRequest.issued_certificate_id, selectedRequest.roll_number)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded shadow-xs cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Download PDF</span>
-                      </button>
-                    </>
+                    <button
+                      onClick={() => handleDownloadCertificate(selectedRequest.certificate_id || selectedRequest.issued_certificate_id, selectedRequest.roll_number)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded shadow-xs cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Certificate PDF</span>
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleGenerateCertificate(selectedRequest.id)}
@@ -1325,20 +1005,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                     </button>
                   )}
                 </div>
-              ) : selectedRequest.status === 'ISSUED' ? (
-                <div className="flex gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded font-bold text-xs text-purple-900 bg-purple-50 border border-purple-200">
-                    <Blocks className="w-3.5 h-3.5 text-purple-700" />
-                    <span>Blockchain Registered</span>
-                  </span>
-                  <button
-                    onClick={() => handleDownloadCertificate(selectedRequest.issued_certificate_id || selectedRequest.certificate_id || selectedRequest.id, selectedRequest.roll_number)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded shadow-xs cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download PDF</span>
-                  </button>
-                </div>
               ) : (
                 <div />
               )}
@@ -1348,143 +1014,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
               >
                 Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Blockchain Issuance Progress Modal */}
-      {blockchainModal.open && (
-        <div className="fixed inset-0 z-50 bg-[#0B192C]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg border border-purple-200 max-w-md w-full p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-              <div className="flex items-center gap-2">
-                <Blocks className="w-5 h-5 text-purple-700" />
-                <h3 className="font-serif-academic text-lg font-bold text-[#0B192C]">
-                  Blockchain Certificate Issuance
-                </h3>
-              </div>
-              {blockchainModal.step === 'SUCCESS' || blockchainModal.step === 'ERROR' ? (
-                <button
-                  onClick={() => setBlockchainModal((prev) => ({ ...prev, open: false }))}
-                  className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
-                >
-                  ✕
-                </button>
-              ) : null}
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3 bg-purple-50/60 rounded border border-purple-100 space-y-1">
-                <div className="flex justify-between text-slate-500 text-[11px]">
-                  <span>Candidate:</span>
-                  <span className="font-bold text-slate-800">{blockchainModal.request?.student_name}</span>
-                </div>
-                <div className="flex justify-between text-slate-500 text-[11px]">
-                  <span>Certificate ID:</span>
-                  <span className="font-mono-crypto font-bold text-purple-900">
-                    {blockchainModal.request?.issued_certificate_id || blockchainModal.request?.certificate_id}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-500 text-[11px]">
-                  <span>Network:</span>
-                  <span className="font-semibold text-slate-700">Hardhat Localhost (Chain ID 31337)</span>
-                </div>
-              </div>
-
-              {/* Progress Steps Timeline */}
-              <div className="space-y-2 py-2">
-                <div className="flex items-center gap-2.5">
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                    blockchainModal.step === 'CONNECTING' ? 'bg-purple-600 text-white animate-pulse' :
-                    ['SIGNING', 'MINING', 'VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'
-                  }`}>
-                    {['SIGNING', 'MINING', 'VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? '✓' : '1'}
-                  </div>
-                  <span className={['CONNECTING', 'SIGNING', 'MINING', 'VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    Wallet & Network Verification
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                    blockchainModal.step === 'SIGNING' ? 'bg-purple-600 text-white animate-pulse' :
-                    ['MINING', 'VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'
-                  }`}>
-                    {['MINING', 'VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? '✓' : '2'}
-                  </div>
-                  <span className={['SIGNING', 'MINING', 'VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    MetaMask Transaction Signature
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                    blockchainModal.step === 'MINING' ? 'bg-purple-600 text-white animate-pulse' :
-                    ['VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'
-                  }`}>
-                    {['VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? '✓' : '3'}
-                  </div>
-                  <span className={['MINING', 'VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    Block Mining (1 Confirmation)
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                    blockchainModal.step === 'VERIFYING' || blockchainModal.step === 'SYNCING' ? 'bg-purple-600 text-white animate-pulse' :
-                    blockchainModal.step === 'SUCCESS' ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'
-                  }`}>
-                    {blockchainModal.step === 'SUCCESS' ? '✓' : '4'}
-                  </div>
-                  <span className={['VERIFYING', 'SYNCING', 'SUCCESS'].includes(blockchainModal.step) ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    Read-Back Verification & Registry Sync
-                  </span>
-                </div>
-              </div>
-
-              {/* Status Message Banner */}
-              {blockchainModal.step !== 'SUCCESS' && blockchainModal.step !== 'ERROR' && (
-                <div className="p-3 bg-slate-50 rounded border border-slate-200 flex items-center gap-2 text-slate-700">
-                  <RefreshCw className="w-4 h-4 animate-spin text-purple-700 shrink-0" />
-                  <span className="leading-snug">{blockchainModal.message}</span>
-                </div>
-              )}
-
-              {blockchainModal.step === 'SUCCESS' && (
-                <div className="p-3.5 bg-emerald-50 rounded border border-emerald-200 space-y-2 text-emerald-950">
-                  <div className="flex items-center gap-2 text-emerald-800 font-bold">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Registration Confirmed On-Chain!</span>
-                  </div>
-                  <div className="font-mono-crypto text-[11px] space-y-1 text-emerald-900">
-                    <div className="break-all"><span className="font-bold">Tx Hash:</span> {blockchainModal.txData?.transactionHash}</div>
-                    <div><span className="font-bold">Block:</span> #{blockchainModal.txData?.blockNumber}</div>
-                    <div className="break-all"><span className="font-bold">Signer:</span> {blockchainModal.txData?.walletAddress}</div>
-                  </div>
-                </div>
-              )}
-
-              {blockchainModal.step === 'ERROR' && (
-                <div className="p-3.5 bg-rose-50 rounded border border-rose-200 text-rose-900 space-y-1">
-                  <div className="flex items-center gap-2 font-bold text-rose-800">
-                    <AlertCircle className="w-4 h-4 text-rose-600" />
-                    <span>Transaction Failed</span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed">{blockchainModal.error}</p>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-slate-200 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setBlockchainModal((prev) => ({ ...prev, open: false }))}
-                disabled={!['SUCCESS', 'ERROR'].includes(blockchainModal.step)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 disabled:opacity-40 cursor-pointer"
-              >
-                {blockchainModal.step === 'SUCCESS' ? 'Done' : 'Dismiss'}
               </button>
             </div>
           </div>

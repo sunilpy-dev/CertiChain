@@ -100,13 +100,6 @@ export const api = {
 
   getCertificateById: (certificateId) => request(`/certificates/${certificateId}`),
 
-  // Phase 7: Blockchain Issuance Recording
-  recordBlockchainIssuance: (certificateId, payload) =>
-    request(`/certificates/${certificateId}/record-blockchain-tx`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
   downloadCertificatePdf: async (certificateId, filename) => {
     const token = tokenStorage.get();
     const headers = token ? { Authorization: `Bearer ${token}` } : {};

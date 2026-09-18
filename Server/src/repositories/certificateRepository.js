@@ -3,120 +3,27 @@ const db = require('../config/db');
 const certificateRepository = {
   async findById(id) {
     if (!id || typeof id !== 'string') return null;
-    const cleanId = id.trim();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    if (!isUuid) return null;
     const query = `
       SELECT c.*, i.name AS institution_name, i.wallet_address AS institution_wallet
       FROM certificates c
       JOIN institutions i ON c.institution_id = i.id
-      WHERE c.id::text = $1;
+      WHERE c.id = $1;
     `;
-    const { rows } = await db.query(query, [cleanId]);
+    const { rows } = await db.query(query, [id]);
     return rows[0] || null;
   },
 
   async findByCertificateId(certificateId) {
-    if (!certificateId || typeof certificateId !== 'string') return null;
-    const cleanId = certificateId.trim();
     const query = `
       SELECT c.*, i.name AS institution_name, i.wallet_address AS institution_wallet
       FROM certificates c
       JOIN institutions i ON c.institution_id = i.id
       WHERE c.certificate_id = $1;
     `;
-    const { rows } = await db.query(query, [cleanId]);
+    const { rows } = await db.query(query, [certificateId]);
     return rows[0] || null;
-  },
-
-  async findByRequestId(requestId) {
-    if (!requestId || typeof requestId !== 'string') return null;
-    const cleanId = requestId.trim();
-    const query = `
-      SELECT c.*, i.name AS institution_name, i.wallet_address AS institution_wallet
-      FROM certificates c
-      JOIN institutions i ON c.institution_id = i.id
-      LEFT JOIN certificate_requests cr ON (cr.certificate_id = c.id OR c.request_id = cr.id)
-      WHERE c.request_id::text = $1 OR cr.id::text = $1
-      ORDER BY c.created_at DESC
-      LIMIT 1;
-    `;
-    const { rows } = await db.query(query, [cleanId]);
-    return rows[0] || null;
-  },
-
-  /**
-   * Authoritative multi-identifier certificate resolver
-   * Resolves:
-   * 1. Public Certificate ID (e.g. CERT-YYYY-000001)
-   * 2. Certificate UUID (certificates.id)
-   * 3. Request UUID (certificate_requests.id via certificates.request_id OR certificate_requests.certificate_id)
-   * 4. Fallback student relationship healing for legacy/unlinked rows
-   */
-  async resolveCertificate(identifier) {
-    if (!identifier || typeof identifier !== 'string') return null;
-    const cleanId = identifier.trim();
-    if (!cleanId) return null;
-
-    // 1. Direct multi-identifier lookup
-    const primaryQuery = `
-      SELECT c.*, i.name AS institution_name, i.wallet_address AS institution_wallet
-      FROM certificates c
-      JOIN institutions i ON c.institution_id = i.id
-      LEFT JOIN certificate_requests cr ON (cr.certificate_id = c.id OR c.request_id = cr.id)
-      WHERE c.certificate_id = $1
-         OR c.id::text = $1
-         OR c.request_id::text = $1
-         OR cr.id::text = $1
-      ORDER BY c.created_at DESC
-      LIMIT 1;
-    `;
-    const { rows } = await db.query(primaryQuery, [cleanId]);
-    if (rows.length > 0) {
-      return rows[0];
-    }
-
-    // 2. Fallback: If identifier is a request UUID in certificate_requests
-    const reqLookupQuery = `
-      SELECT cr.id AS req_id, cr.student_id, cr.certificate_id AS cr_cert_id
-      FROM certificate_requests cr
-      WHERE cr.id::text = $1;
-    `;
-    const reqResult = await db.query(reqLookupQuery, [cleanId]);
-    if (reqResult.rows.length > 0) {
-      const { req_id, student_id, cr_cert_id } = reqResult.rows[0];
-
-      if (cr_cert_id) {
-        const certById = await this.findById(cr_cert_id);
-        if (certById) return certById;
-      }
-
-      if (student_id) {
-        const studentCertQuery = `
-          SELECT c.*, i.name AS institution_name, i.wallet_address AS institution_wallet
-          FROM certificates c
-          JOIN institutions i ON c.institution_id = i.id
-          WHERE c.student_id = $1
-          ORDER BY c.created_at DESC
-          LIMIT 1;
-        `;
-        const studentCertRows = await db.query(studentCertQuery, [student_id]);
-        if (studentCertRows.rows.length > 0) {
-          const cert = studentCertRows.rows[0];
-          try {
-            await db.query(
-              `UPDATE certificates SET request_id = $1 WHERE id = $2 AND request_id IS NULL;`,
-              [req_id, cert.id]
-            );
-            await db.query(
-              `UPDATE certificate_requests SET certificate_id = $1 WHERE id = $2 AND certificate_id IS NULL;`,
-              [cert.id, req_id]
-            );
-          } catch (_) {}
-          return cert;
-        }
-      }
-    }
-
-    return null;
   },
 
   async findByHash(certificateHash) {
