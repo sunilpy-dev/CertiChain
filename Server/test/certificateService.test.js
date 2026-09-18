@@ -665,3 +665,126 @@ test('HTTP Route POST /api/certificates/:certificateId/record-blockchain-tx Suit
     await db.query(`DELETE FROM certificates WHERE id = $1;`, [certRow.id]);
   });
 });
+
+test('getCertificateById Blockchain Transparency Suite (Phase 7 Step 5)', async (t) => {
+  const testCertId = `CERT-TEST-TX-${Date.now().toString().slice(-4)}`;
+  const nonIssuedCertId = `CERT-TEST-NI-${Date.now().toString().slice(-4)}`;
+  const uniqueTxHash = `0x${crypto.randomBytes(32).toString('hex')}`;
+  let studentId;
+  let certRow;
+  let nonIssuedCertRow;
+
+  t.before(async () => {
+    const studentRes = await db.query(`SELECT id FROM student_profiles WHERE institution_id = $1 LIMIT 1;`, [INST_ID_1]);
+    studentId = studentRes.rows[0].id;
+
+    // 1. Create ISSUED certificate with blockchain transaction
+    certRow = await certificateRepository.create({
+      certificate_id: testCertId,
+      institution_id: INST_ID_1,
+      student_id: studentId,
+      certificate_type: 'BE_DEGREE',
+      student_name_snapshot: 'Blockchain Test Student',
+      roll_number_snapshot: '2022-BT-001',
+      course_snapshot: 'B.Tech',
+      department_snapshot: 'CSE',
+      issuing_authority: 'Registrar',
+      status: 'ISSUED',
+      certificate_hash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      issued_at: new Date(),
+    });
+
+    await blockchainTransactionRepository.create({
+      certificate_id: certRow.id,
+      tx_type: 'ISSUE',
+      transaction_hash: uniqueTxHash,
+      wallet_address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
+      block_number: 142,
+      confirmations: 2,
+      status: 'CONFIRMED',
+      error_message: null,
+    });
+
+    // 2. Create APPROVED (non-ISSUED) certificate without blockchain transaction
+    nonIssuedCertRow = await certificateRepository.create({
+      certificate_id: nonIssuedCertId,
+      institution_id: INST_ID_1,
+      student_id: studentId,
+      certificate_type: 'BE_DEGREE',
+      student_name_snapshot: 'Non-Issued Test Student',
+      roll_number_snapshot: '2022-NI-001',
+      course_snapshot: 'B.Tech',
+      department_snapshot: 'CSE',
+      issuing_authority: 'Registrar',
+      status: 'APPROVED',
+      certificate_hash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    });
+  });
+
+  t.after(async () => {
+    await db.query(`DELETE FROM blockchain_transactions WHERE transaction_hash = $1;`, [uniqueTxHash]);
+    if (certRow) await db.query(`DELETE FROM certificates WHERE id = $1;`, [certRow.id]);
+    if (nonIssuedCertRow) await db.query(`DELETE FROM certificates WHERE id = $1;`, [nonIssuedCertRow.id]);
+  });
+
+  await t.test('1. ISSUED certificate returns complete blockchain metadata object', async () => {
+    const user = { id: USER_REGISTRAR, role: 'INSTITUTION_ADMIN', institutionId: INST_ID_1 };
+    const cert = await certificateService.getCertificateById(user, testCertId);
+
+    assert.ok(cert.blockchain, 'certificate.blockchain should exist');
+    assert.strictEqual(cert.blockchain.status, 'CONFIRMED');
+    assert.strictEqual(cert.blockchain.transactionHash, uniqueTxHash);
+    assert.strictEqual(cert.blockchain.blockNumber, 142);
+    assert.strictEqual(cert.blockchain.confirmations, 2);
+    assert.strictEqual(cert.blockchain.walletAddress, '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266');
+    assert.strictEqual(cert.blockchain.chainId, 31337);
+    assert.strictEqual(cert.blockchain.network, 'Hardhat Local');
+    assert.ok(cert.blockchain.contractAddress, 'contractAddress should exist');
+    assert.ok(cert.blockchain.confirmedAt, 'confirmedAt should exist');
+  });
+
+  await t.test('2. Non-ISSUED certificate returns blockchain: null', async () => {
+    const user = { id: USER_REGISTRAR, role: 'INSTITUTION_ADMIN', institutionId: INST_ID_1 };
+    const cert = await certificateService.getCertificateById(user, nonIssuedCertId);
+
+    assert.strictEqual(cert.status, 'APPROVED');
+    assert.strictEqual(cert.blockchain, null);
+  });
+
+  await t.test('3. Student can retrieve their own ISSUED certificate with blockchain metadata', async () => {
+    const user = { id: USER_STUDENT, role: 'STUDENT', institutionId: INST_ID_1 };
+    const cert = await certificateService.getCertificateById(user, testCertId);
+
+    assert.strictEqual(cert.certificate_id, testCertId);
+    assert.ok(cert.blockchain);
+    assert.strictEqual(cert.blockchain.transactionHash, uniqueTxHash);
+  });
+
+  await t.test('4. Cross-institution admin is blocked by RBAC boundary', async () => {
+    const otherAdmin = { id: USER_OTHER_REGISTRAR, role: 'INSTITUTION_ADMIN', institutionId: INST_ID_2 };
+    await assert.rejects(
+      async () => {
+        await certificateService.getCertificateById(otherAdmin, testCertId);
+      },
+      (err) => {
+        assert.strictEqual(err.status, 403);
+        assert.strictEqual(err.code, 'FORBIDDEN_INSTITUTION_ACCESS');
+        return true;
+      }
+    );
+  });
+
+  await t.test('5. GET /api/certificates/:id HTTP endpoint returns blockchain object', async () => {
+    const res = await fetch(`${baseUrl}/api/certificates/${testCertId}`, {
+      headers: {
+        Authorization: `Bearer ${registrarToken}`,
+      },
+    });
+
+    assert.strictEqual(res.status, 200);
+    const body = await res.json();
+    assert.ok(body.certificate.blockchain);
+    assert.strictEqual(body.certificate.blockchain.transactionHash, uniqueTxHash);
+    assert.strictEqual(body.certificate.blockchain.blockNumber, 142);
+  });
+});

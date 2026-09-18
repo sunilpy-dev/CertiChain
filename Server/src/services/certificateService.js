@@ -230,6 +230,29 @@ const certificateService = {
       }
     }
 
+    if (certificate.status === 'ISSUED') {
+      const txs = await blockchainTransactionRepository.findByCertificateId(certificate.id);
+      const latestConfirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && tx.tx_type === 'ISSUE') || txs?.[0];
+
+      if (latestConfirmedTx) {
+        certificate.blockchain = {
+          status: latestConfirmedTx.status,
+          network: 'Hardhat Local',
+          chainId: blockchainService.expectedChainId || 31337,
+          contractAddress: blockchainService.contractAddress || config.blockchain.contractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+          transactionHash: latestConfirmedTx.transaction_hash,
+          blockNumber: latestConfirmedTx.block_number ? Number(latestConfirmedTx.block_number) : null,
+          confirmations: latestConfirmedTx.confirmations !== null && latestConfirmedTx.confirmations !== undefined ? Number(latestConfirmedTx.confirmations) : 1,
+          walletAddress: latestConfirmedTx.wallet_address,
+          confirmedAt: latestConfirmedTx.confirmed_at || latestConfirmedTx.created_at,
+        };
+      } else {
+        certificate.blockchain = null;
+      }
+    } else {
+      certificate.blockchain = null;
+    }
+
     return certificate;
   },
 
@@ -249,7 +272,32 @@ const certificateService = {
       return [];
     }
 
-    return await certificateRepository.findByStudentId(studentProfile.id);
+    const certificates = await certificateRepository.findByStudentId(studentProfile.id);
+    for (const cert of certificates) {
+      if (cert.status === 'ISSUED') {
+        const txs = await blockchainTransactionRepository.findByCertificateId(cert.id);
+        const latestConfirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && tx.tx_type === 'ISSUE') || txs?.[0];
+        if (latestConfirmedTx) {
+          cert.blockchain = {
+            status: latestConfirmedTx.status,
+            network: 'Hardhat Local',
+            chainId: blockchainService.expectedChainId || 31337,
+            contractAddress: blockchainService.contractAddress || config.blockchain.contractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+            transactionHash: latestConfirmedTx.transaction_hash,
+            blockNumber: latestConfirmedTx.block_number ? Number(latestConfirmedTx.block_number) : null,
+            confirmations: latestConfirmedTx.confirmations !== null && latestConfirmedTx.confirmations !== undefined ? Number(latestConfirmedTx.confirmations) : 1,
+            walletAddress: latestConfirmedTx.wallet_address,
+            confirmedAt: latestConfirmedTx.confirmed_at || latestConfirmedTx.created_at,
+          };
+        } else {
+          cert.blockchain = null;
+        }
+      } else {
+        cert.blockchain = null;
+      }
+    }
+
+    return certificates;
   },
 
   /**
@@ -421,11 +469,24 @@ const certificateService = {
    * @param {string} [ipAddress] - Client IP address
    */
   async recordBlockchainTransaction(user, certificateIdentifier, payload = {}, ipAddress = null) {
-    // 1. Validate transaction hash
     const { transactionHash, transaction_hash } = payload;
     const txHash = transactionHash || transaction_hash;
+    const correlationId = `backend-svc-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${txHash || 'NONE'}] START certificateService.recordBlockchainTransaction()`, {
+      certificateIdentifier,
+      payload,
+      userId: user?.id,
+      userRole: user?.role,
+      userInstitutionId: user?.institutionId,
+      ipAddress,
+    });
+
+    // 1. Validate transaction hash
     if (!txHash || typeof txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(txHash.trim())) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${txHash || 'NONE'}] FAILURE Invalid transaction hash validation`, {
+        txHash,
+      });
       const error = new Error('A valid 66-character Ethereum transaction hash (0x...) is required.');
       error.status = 400;
       error.code = 'INVALID_TRANSACTION_HASH';
@@ -436,6 +497,7 @@ const certificateService = {
 
     // 2. Authorization check: Only Institution Admin or Platform Admin
     if (user.role !== 'INSTITUTION_ADMIN' && user.role !== 'PLATFORM_ADMIN') {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${trimmedTxHash}] FAILURE Forbidden user role: ${user.role}`);
       const error = new Error('Only Institution Admins (Registrars) and Platform Admins can record blockchain transactions.');
       error.status = 403;
       error.code = 'FORBIDDEN_ROLE';
@@ -449,14 +511,26 @@ const certificateService = {
     }
 
     if (!certificate) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${trimmedTxHash}] FAILURE Certificate not found in database`);
       const error = new Error('Certificate not found.');
       error.status = 404;
       error.code = 'CERTIFICATE_NOT_FOUND';
       throw error;
     }
 
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] Found certificate in database:`, {
+      id: certificate.id,
+      certificate_id: certificate.certificate_id,
+      status: certificate.status,
+      institution_id: certificate.institution_id,
+      institution_wallet: certificate.institution_wallet,
+      certificate_hash: certificate.certificate_hash,
+      request_id: certificate.request_id,
+    });
+
     // 4. Institution scope check
     if (user.role === 'INSTITUTION_ADMIN' && certificate.institution_id !== user.institutionId) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] FAILURE Institution mismatch (cert institution: ${certificate.institution_id}, user institution: ${user.institutionId})`);
       const error = new Error('Access denied: Certificate does not belong to your institution.');
       error.status = 403;
       error.code = 'FORBIDDEN_INSTITUTION_ACCESS';
@@ -467,6 +541,7 @@ const certificateService = {
     const existingTx = await blockchainTransactionRepository.findByTransactionHash(trimmedTxHash);
     if (existingTx) {
       if (existingTx.certificate_id !== certificate.id) {
+        console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] FAILURE Transaction hash already associated with different cert: ${existingTx.certificate_id}`);
         const error = new Error('Transaction hash is already associated with a different certificate.');
         error.status = 409;
         error.code = 'TRANSACTION_ALREADY_EXISTS';
@@ -474,6 +549,7 @@ const certificateService = {
       }
 
       if (existingTx.status === 'CONFIRMED' && certificate.status === 'ISSUED') {
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] IDEMPOTENT return: already CONFIRMED and ISSUED`);
         return {
           certificate,
           transaction: existingTx,
@@ -484,6 +560,7 @@ const certificateService = {
 
     // 6. Eligibility check: certificate must be APPROVED before blockchain issuance
     if (certificate.status !== 'APPROVED') {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] FAILURE Invalid certificate status: ${certificate.status} (expected APPROVED)`);
       const error = new Error(
         `Cannot record blockchain transaction for certificate with status '${certificate.status}'. Expected 'APPROVED'.`
       );
@@ -493,6 +570,13 @@ const certificateService = {
     }
 
     // 7. Blockchain verification via blockchainService
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] START blockchainService.verifyCertificateIssuance()`, {
+      transactionHash: trimmedTxHash,
+      certificateId: certificate.certificate_id,
+      expectedCertificateHash: certificate.certificate_hash,
+      allowedIssuerWallet: certificate.institution_wallet,
+    });
+
     const verification = await blockchainService.verifyCertificateIssuance({
       transactionHash: trimmedTxHash,
       certificateId: certificate.certificate_id,
@@ -500,12 +584,25 @@ const certificateService = {
       allowedIssuerWallet: certificate.institution_wallet,
     });
 
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] SUCCESS blockchainService.verifyCertificateIssuance() result:`, {
+      receiptStatus: verification.transaction?.status,
+      blockNumber: verification.transaction?.blockNumber,
+      blockHash: verification.transaction?.blockHash,
+      from: verification.transaction?.from,
+      to: verification.transaction?.to,
+      contractAddress: verification.contractAddress,
+      onChainRecordFound: !!verification.onChainRecord,
+      onChainIssuerWallet: verification.onChainRecord?.issuerWallet,
+    });
+
     // 8. Database transaction for atomic consistency
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] START DB transaction BEGIN`);
     const client = await db.getClient();
     try {
       await client.query('BEGIN');
 
       // Create blockchain_transactions record
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 1: inserting blockchain_transactions record`);
       const recordedTx = await blockchainTransactionRepository.create(
         {
           certificate_id: certificate.id,
@@ -519,8 +616,10 @@ const certificateService = {
         },
         client
       );
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 1 SUCCESS: inserted blockchain_transactions ID ${recordedTx?.id}`);
 
       // Update certificate status to ISSUED
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 2: updating certificates status to ISSUED`);
       const updatedCertificate = await certificateRepository.updateStatus(
         certificate.certificate_id,
         {
@@ -529,9 +628,11 @@ const certificateService = {
         },
         client
       );
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 2 SUCCESS: certificates status updated to ISSUED`);
 
       // Update linked certificate request status to ISSUED
       if (certificate.request_id) {
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 3: updating certificate_requests ${certificate.request_id} status to ISSUED`);
         await certificateRequestRepository.updateStatus(
           certificate.request_id,
           {
@@ -539,9 +640,11 @@ const certificateService = {
           },
           client
         );
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 3 SUCCESS: certificate_requests status updated to ISSUED`);
       }
 
       // Record audit event
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 4: creating audit_log entry`);
       await auditLogRepository.create(
         {
           actor_user_id: user.id,
@@ -563,8 +666,10 @@ const certificateService = {
         },
         client
       );
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 4 SUCCESS: audit_log entry created`);
 
       await client.query('COMMIT');
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] SUCCESS DB transaction COMMIT finished`);
 
       return {
         certificate: updatedCertificate || certificate,
@@ -572,6 +677,11 @@ const certificateService = {
         blockchainVerification: verification,
       };
     } catch (err) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] FAILURE in DB transaction, executing ROLLBACK:`, {
+        error: err.message,
+        code: err.code,
+        stack: err.stack,
+      });
       await client.query('ROLLBACK');
       throw err;
     } finally {

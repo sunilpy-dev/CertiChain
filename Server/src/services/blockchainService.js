@@ -366,14 +366,35 @@ class BlockchainService {
     expectedCertificateHash,
     allowedIssuerWallet = null,
   }) {
+    const correlationId = `bc-verify-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] START verifyCertificateIssuance()`, {
+      certificateId,
+      transactionHash,
+      expectedCertificateHash,
+      allowedIssuerWallet,
+      contractAddress: this.contractAddress,
+      expectedChainId: this.expectedChainId,
+      rpcUrl: this.rpcUrl,
+    });
+
     // 1. Verify blockchain network connectivity
-    await this.verifyNetwork();
+    const network = await this.verifyNetwork();
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Network verified:`, network);
 
     // 2. Independently verify transaction receipt on-chain
     const txReceipt = await this.verifyTransactionReceipt(transactionHash);
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Transaction receipt verified:`, {
+      status: txReceipt.status,
+      blockNumber: txReceipt.blockNumber,
+      blockHash: txReceipt.blockHash,
+      from: txReceipt.from,
+      to: txReceipt.to,
+      confirmations: txReceipt.confirmations,
+    });
 
     // 3. Query on-chain certificate record
     const onChainRecord = await this.getOnChainCertificate(certificateId);
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] On-chain certificate record fetched:`, onChainRecord);
 
     // 4. Verify certificate ID match
     if (!onChainRecord.certificateId || onChainRecord.certificateId !== certificateId.trim()) {
@@ -382,6 +403,7 @@ class BlockchainService {
       );
       error.status = 400;
       error.code = 'CERTIFICATE_ID_MISMATCH';
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] FAILURE - Certificate ID mismatch`);
       throw error;
     }
 
@@ -394,6 +416,7 @@ class BlockchainService {
       error.status = 400;
       error.code = 'CERTIFICATE_STATUS_NOT_ISSUED';
       error.details = { onChainStatus: statusLabel, statusCode: onChainRecord.status };
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] FAILURE - Certificate status is not ISSUED (${statusLabel})`);
       throw error;
     }
 
@@ -402,6 +425,7 @@ class BlockchainService {
       onChainRecord.certificateHash,
       expectedCertificateHash
     );
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Certificate hash comparison:`, hashComparison);
 
     if (!hashComparison.matches) {
       const error = new Error(
@@ -413,11 +437,14 @@ class BlockchainService {
         expectedHash: hashComparison.dbNormalized,
         onChainHash: hashComparison.onChainNormalized,
       };
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] FAILURE - Hash mismatch`);
       throw error;
     }
 
     // 7. Verify issuer wallet on smart contract
     const issuerAuth = await this.verifyIssuerWallet(onChainRecord.issuerWallet);
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Issuer wallet authorization result:`, issuerAuth);
+
     if (!issuerAuth.isAuthorized) {
       const error = new Error(
         `On-chain issuer wallet '${onChainRecord.issuerWallet}' is not authorized on the CertiChain contract.`
@@ -425,6 +452,7 @@ class BlockchainService {
       error.status = 403;
       error.code = 'UNAUTHORIZED_ISSUER_WALLET';
       error.details = { issuerWallet: onChainRecord.issuerWallet };
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] FAILURE - Unauthorized issuer wallet`);
       throw error;
     }
 
@@ -442,6 +470,12 @@ class BlockchainService {
         throw error;
       }
 
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Institutional issuer wallet match check:`, {
+        allowed: normalizedAllowed,
+        actual: normalizedActual,
+        match: normalizedAllowed === normalizedActual,
+      });
+
       if (normalizedAllowed !== normalizedActual) {
         const error = new Error(
           `Issuer wallet mismatch. Expected institution wallet '${normalizedAllowed}', but certificate was issued by '${normalizedActual}'.`
@@ -452,6 +486,8 @@ class BlockchainService {
         throw error;
       }
     }
+
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] SUCCESS - Full on-chain verification passed!`);
 
     return {
       verified: true,

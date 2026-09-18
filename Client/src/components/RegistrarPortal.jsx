@@ -21,6 +21,8 @@ import {
   UserPlus,
   Users,
   Link2,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
@@ -32,6 +34,9 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRequest, setSelectedRequest] = useState(null);
+  const [certDetails, setCertDetails] = useState(null);
+  const [certLoading, setCertLoading] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(null);
   const [rejectingRequest, setRejectingRequest] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
@@ -89,6 +94,36 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     fetchData();
   }, []);
 
+  useEffect(() => {
+    if (!selectedRequest) {
+      setCertDetails(null);
+      return;
+    }
+    const certLookupId = selectedRequest.certificate_id || selectedRequest.issued_certificate_id;
+    if (selectedRequest.status === 'ISSUED' && certLookupId) {
+      setCertLoading(true);
+      api.getCertificateById(certLookupId)
+        .then((res) => {
+          setCertDetails(res?.certificate || null);
+        })
+        .catch(() => {
+          setCertDetails(null);
+        })
+        .finally(() => {
+          setCertLoading(false);
+        });
+    } else {
+      setCertDetails(null);
+    }
+  }, [selectedRequest]);
+
+  const handleCopy = (text, key) => {
+    if (!text) return;
+    navigator.clipboard.writeText(String(text));
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
+
   const handleApprove = async (requestId) => {
     setActionLoading(true);
     setFeedback(null);
@@ -136,7 +171,17 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const handleRegisterBlockchain = async (request) => {
     if (!request || actionLoading) return;
     const certLookupId = request.certificate_id || request.issued_certificate_id;
+    const correlationId = `reg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][REQ:${request.id}] START handleRegisterBlockchain()`, {
+      requestId: request.id,
+      studentName: request.student_name,
+      rollNumber: request.roll_number,
+      certLookupId,
+      existingUnrecordedTx: unrecordedTxs[request.id],
+    });
+
     if (!certLookupId) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][REQ:${request.id}] FAILURE - Certificate not yet generated`);
       setFeedback({
         type: 'error',
         message: 'Certificate must be generated before it can be registered on the blockchain.',
@@ -154,19 +199,24 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     try {
       // 1. If no unrecorded confirmed transaction hash exists from prior attempt, execute on-chain
       if (!txHashToRecord) {
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][REQ:${request.id}] Fetching certificate details for issuance...`);
         const certRes = await api.getCertificateById(certLookupId);
         const cert = certRes?.certificate;
         if (!cert || !cert.certificate_id || !cert.certificate_hash) {
+          console.error(`[DIAGNOSTIC][CID:${correlationId}][REQ:${request.id}] FAILURE - Certificate record or hash missing`, certRes);
           throw new Error('Authoritative certificate record or cryptographic hash not found.');
         }
 
         actualCertId = cert.certificate_id;
 
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId}] Calling web3Service.issueCertificate()...`);
         // Execute on-chain issuance via MetaMask
         const txResult = await web3Service.issueCertificate(
           cert.certificate_id,
           cert.certificate_hash
         );
+
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId}][TX:${txResult.transactionHash}] SUCCESS from web3Service.issueCertificate():`, txResult);
 
         txHashToRecord = txResult.transactionHash;
 
@@ -179,12 +229,16 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
             blockNumber: txResult.blockNumber,
           },
         }));
+      } else {
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId}][TX:${txHashToRecord}] Reusing previously confirmed transaction hash for backend sync retry`);
       }
 
       // 2. Record & verify transaction with backend
-      await api.recordBlockchainTransaction(actualCertId || certLookupId, {
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId || certLookupId}][TX:${txHashToRecord}] START api.recordBlockchainTransaction()...`);
+      const recordRes = await api.recordBlockchainTransaction(actualCertId || certLookupId, {
         transactionHash: txHashToRecord,
       });
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId || certLookupId}][TX:${txHashToRecord}] SUCCESS api.recordBlockchainTransaction():`, recordRes);
 
       // Clear unrecorded transaction on success
       setUnrecordedTxs((prev) => {
@@ -201,6 +255,13 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       setSelectedRequest(null);
       await fetchData();
     } catch (err) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId || certLookupId}][TX:${txHashToRecord || 'NONE'}] FAILURE in handleRegisterBlockchain():`, {
+        errorMessage: err.message,
+        errorCode: err.code,
+        txHashToRecord,
+        wasRecordedCalled: Boolean(txHashToRecord),
+      });
+
       if (txHashToRecord) {
         setFeedback({
           type: 'error',
@@ -1301,6 +1362,140 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                   <p className="p-3 bg-rose-50 rounded border border-rose-200 text-rose-900 leading-relaxed">
                     {selectedRequest.rejection_reason}
                   </p>
+                </div>
+              )}
+
+              {/* Blockchain Verification & On-Chain Proof (Visible when ISSUED) */}
+              {selectedRequest.status === 'ISSUED' && (
+                <div className="bg-purple-50/50 rounded-lg border border-purple-200 p-4 space-y-3 shadow-xs">
+                  <div className="flex items-center justify-between pb-2 border-b border-purple-200/70">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 bg-purple-100 text-purple-700 rounded">
+                        <Link2 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="font-serif-academic font-bold text-slate-900 text-xs sm:text-sm">
+                          Blockchain Verification & On-Chain Proof
+                        </h4>
+                        <p className="text-[10px] text-slate-500">
+                          Immutable registration record on CertiChain smart contract
+                        </p>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Verified on Blockchain
+                    </span>
+                  </div>
+
+                  {certLoading ? (
+                    <div className="py-6 text-center text-slate-500">
+                      <RefreshCw className="w-4 h-4 animate-spin mx-auto mb-1 text-purple-700" />
+                      <span className="text-[11px]">Loading verified blockchain ledger record...</span>
+                    </div>
+                  ) : certDetails?.blockchain ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <div className="p-2.5 bg-white rounded border border-slate-200/90 space-y-0.5">
+                        <span className="text-slate-400 text-[10px] font-bold uppercase block">Network & Chain ID</span>
+                        <div className="font-semibold text-slate-800">
+                          {certDetails.blockchain.network || 'Hardhat Local'}
+                          <span className="ml-1.5 font-mono text-[11px] text-purple-700 font-bold">
+                            (Chain ID: {certDetails.blockchain.chainId || 31337})
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 bg-white rounded border border-slate-200/90 space-y-0.5">
+                        <span className="text-slate-400 text-[10px] font-bold uppercase block">Block & Confirmations</span>
+                        <div className="font-semibold text-slate-800">
+                          Block <span className="font-mono-crypto font-bold text-slate-900">#{certDetails.blockchain.blockNumber ?? '—'}</span>
+                          <span className="ml-1.5 text-[11px] text-emerald-700 font-semibold">
+                            ({certDetails.blockchain.confirmations || 1} {certDetails.blockchain.confirmations === 1 ? 'confirmation' : 'confirmations'})
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 bg-white rounded border border-slate-200/90 space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400 text-[10px] font-bold uppercase">Contract Address</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(certDetails.blockchain.contractAddress, 'contract')}
+                            className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                            title="Copy Contract Address"
+                          >
+                            {copiedKey === 'contract' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                        <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={certDetails.blockchain.contractAddress}>
+                          {certDetails.blockchain.contractAddress}
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 bg-white rounded border border-slate-200/90 space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400 text-[10px] font-bold uppercase">Transaction Hash</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(certDetails.blockchain.transactionHash, 'txHash')}
+                            className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                            title="Copy Transaction Hash"
+                          >
+                            {copiedKey === 'txHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                        <div className="font-mono-crypto text-[11px] text-purple-900 font-semibold truncate" title={certDetails.blockchain.transactionHash}>
+                          {certDetails.blockchain.transactionHash}
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 bg-white rounded border border-slate-200/90 space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400 text-[10px] font-bold uppercase">Issuer Wallet</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(certDetails.blockchain.walletAddress, 'wallet')}
+                            className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                            title="Copy Issuer Wallet Address"
+                          >
+                            {copiedKey === 'wallet' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                        <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={certDetails.blockchain.walletAddress}>
+                          {certDetails.blockchain.walletAddress}
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 bg-white rounded border border-slate-200/90 space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400 text-[10px] font-bold uppercase">Certificate Hash (SHA-256)</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(certDetails.certificate_hash, 'certHash')}
+                            className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                            title="Copy Certificate SHA-256 Hash"
+                          >
+                            {copiedKey === 'certHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                        <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={certDetails.certificate_hash}>
+                          {certDetails.certificate_hash || '—'}
+                        </div>
+                      </div>
+
+                      {certDetails.blockchain.confirmedAt && (
+                        <div className="sm:col-span-2 p-2.5 bg-white rounded border border-slate-200/90 flex items-center justify-between">
+                          <span className="text-slate-400 text-[10px] font-bold uppercase">Confirmed On-Chain Timestamp</span>
+                          <span className="text-[11px] text-slate-700 font-semibold font-mono-crypto">
+                            {new Date(certDetails.blockchain.confirmedAt).toLocaleString()}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="p-3 bg-amber-50 rounded border border-amber-200 text-amber-900 text-xs">
+                      <span className="font-semibold">Blockchain transaction record is pending or being finalized.</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

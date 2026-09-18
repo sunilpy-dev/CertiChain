@@ -108,11 +108,22 @@ const certificateController = {
    * Record verified on-chain issuance transaction
    */
   async recordBlockchainTransaction(req, res, next) {
-    try {
-      const { certificateId } = req.params;
-      const { transaction_hash, transactionHash } = req.body;
-      const txHash = transactionHash || transaction_hash;
+    const { certificateId } = req.params;
+    const { transaction_hash, transactionHash } = req.body;
+    const txHash = transactionHash || transaction_hash;
+    const correlationId = `backend-ctrl-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${txHash || 'NONE'}] START POST /api/certificates/:certificateId/record-blockchain-tx received`, {
+      certificateId,
+      transactionHashReceived: txHash,
+      body: req.body,
+      userId: req.user?.id,
+      userRole: req.user?.role,
+      userInstitutionId: req.user?.institutionId,
+      clientIp: req.ip,
+    });
+
+    try {
       const result = await certificateService.recordBlockchainTransaction(
         req.user,
         certificateId,
@@ -120,11 +131,26 @@ const certificateController = {
         req.ip
       );
 
-      return res.status(200).json({
+      const responsePayload = {
         message: 'Blockchain transaction verified and recorded successfully.',
         ...result,
+      };
+
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${txHash}] SUCCESS 200 HTTP Response:`, {
+        certificateId: result.certificate?.certificate_id,
+        certificateStatus: result.certificate?.status,
+        txHash: result.transaction?.transaction_hash,
+        txStatus: result.transaction?.status,
+        blockNumber: result.transaction?.block_number,
       });
+
+      return res.status(200).json(responsePayload);
     } catch (err) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${txHash || 'NONE'}] FAILURE in recordBlockchainTransaction controller:`, {
+        status: err.status || 500,
+        code: err.code,
+        message: err.message,
+      });
       next(err);
     }
   },

@@ -21,17 +21,29 @@ import {
   Plus,
   Download,
   Sparkles,
+  Link2,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) => {
   const [profile, setProfile] = useState(null);
   const [requests, setRequests] = useState([]);
+  const [certificates, setCertificates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [submitting, setSubmitting] = useState(false);
   const [requestReason, setRequestReason] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(null);
+
+  const handleCopy = (text, key) => {
+    if (!text) return;
+    navigator.clipboard.writeText(String(text));
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
 
   const handleDownloadCertificate = async (certId) => {
     try {
@@ -44,15 +56,17 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [profileRes, requestsRes] = await Promise.all([
+      const [profileRes, requestsRes, certsRes] = await Promise.all([
         api.getStudentProfile().catch(() => null),
         api.listCertificateRequests().catch(() => ({ requests: [] })),
+        api.getMyCertificates().catch(() => ({ certificates: [] })),
       ]);
 
       if (profileRes?.profile) {
         setProfile(profileRes.profile);
       }
       setRequests(requestsRes?.requests || []);
+      setCertificates(certsRes?.certificates || (Array.isArray(certsRes) ? certsRes : []));
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -768,35 +782,158 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                       })()}
                     </div>
 
-                    {/* Generated Certificate Download Callout */}
-                    {(req.certificate_id || req.issued_certificate_id) && (
-                      <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                        <div className="flex items-center gap-3">
-                          <div className="p-2.5 bg-emerald-600 text-white rounded shrink-0">
-                            <Award className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="text-xs font-bold text-emerald-950 flex items-center gap-2">
-                              <span>Official Degree Certificate Ready</span>
-                              <span className="font-mono-crypto px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px]">
-                                {req.certificate_id || req.issued_certificate_id}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-emerald-800 mt-0.5">
-                              Standardized diploma PDF generated with embedded QR verification code & SHA-256 hash.
-                            </div>
-                          </div>
-                        </div>
+                    {/* Generated / Issued Certificate Section */}
+                    {(req.certificate_id || req.issued_certificate_id) && (() => {
+                      const certId = req.certificate_id || req.issued_certificate_id;
+                      const matchingCert = certificates.find(
+                        (c) => c.id === certId || c.certificate_id === certId || c.request_id === req.id
+                      );
+                      const isIssued = req.status === 'ISSUED' || matchingCert?.status === 'ISSUED';
+                      const blockchain = matchingCert?.blockchain;
 
-                        <button
-                          onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id)}
-                          className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0"
-                        >
-                          <Download className="w-4 h-4" />
-                          <span>Download PDF</span>
-                        </button>
-                      </div>
-                    )}
+                      if (isIssued && blockchain) {
+                        return (
+                          <div className="bg-emerald-50/70 border border-emerald-300 rounded-lg p-4 sm:p-5 space-y-3.5 shadow-xs">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-emerald-200/70">
+                              <div className="flex items-center gap-3">
+                                <div className="p-2.5 bg-emerald-600 text-white rounded shrink-0">
+                                  <Award className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <div className="text-xs sm:text-sm font-serif-academic font-bold text-emerald-950 flex flex-wrap items-center gap-2">
+                                    <span>Blockchain Verified Degree Credential</span>
+                                    <span className="font-mono-crypto px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-semibold">
+                                      {matchingCert?.certificate_id || certId}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-emerald-800 mt-0.5">
+                                    Officially conferred degree registered with cryptographic SHA-256 hash on CertiChain smart contract.
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                onClick={() => handleDownloadCertificate(matchingCert?.certificate_id || certId)}
+                                className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+                              >
+                                <Download className="w-4 h-4" />
+                                <span>Download Official Degree PDF</span>
+                              </button>
+                            </div>
+
+                            {/* Immutable On-Chain Proof Grid */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                <span className="text-slate-400 text-[10px] font-bold uppercase block">Network & Chain ID</span>
+                                <div className="font-semibold text-slate-800">
+                                  {blockchain.network || 'Hardhat Local'}
+                                  <span className="ml-1.5 font-mono text-[11px] text-emerald-700 font-bold">
+                                    (Chain ID: {blockchain.chainId || 31337})
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                <span className="text-slate-400 text-[10px] font-bold uppercase block">Block & Confirmations</span>
+                                <div className="font-semibold text-slate-800">
+                                  Block <span className="font-mono-crypto font-bold text-slate-900">#{blockchain.blockNumber ?? '—'}</span>
+                                  <span className="ml-1.5 text-[11px] text-emerald-700 font-semibold">
+                                    ({blockchain.confirmations || 1} {blockchain.confirmations === 1 ? 'confirmation' : 'confirmations'})
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase">Transaction Hash</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(blockchain.transactionHash, 'stuTxHash')}
+                                    className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                    title="Copy Transaction Hash"
+                                  >
+                                    {copiedKey === 'stuTxHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                                <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain.transactionHash}>
+                                  {blockchain.transactionHash}
+                                </div>
+                              </div>
+
+                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase">Issuer Authority Wallet</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(blockchain.walletAddress, 'stuWallet')}
+                                    className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                    title="Copy Issuer Wallet Address"
+                                  >
+                                    {copiedKey === 'stuWallet' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                                <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain.walletAddress}>
+                                  {blockchain.walletAddress}
+                                </div>
+                              </div>
+
+                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase">Certificate Hash (SHA-256)</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(matchingCert?.certificate_hash, 'stuCertHash')}
+                                    className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                    title="Copy SHA-256 Hash"
+                                  >
+                                    {copiedKey === 'stuCertHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                                <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={matchingCert?.certificate_hash}>
+                                  {matchingCert?.certificate_hash || '—'}
+                                </div>
+                              </div>
+
+                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                <span className="text-slate-400 text-[10px] font-bold uppercase block">Issue & Ledger Timestamp</span>
+                                <div className="text-[11px] text-slate-700 font-semibold font-mono-crypto">
+                                  {blockchain.confirmedAt ? new Date(blockchain.confirmedAt).toLocaleString() : (matchingCert?.issue_date ? new Date(matchingCert.issue_date).toLocaleDateString() : '—')}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                          <div className="flex items-center gap-3">
+                            <div className="p-2.5 bg-emerald-600 text-white rounded shrink-0">
+                              <Award className="w-5 h-5" />
+                            </div>
+                            <div>
+                              <div className="text-xs font-bold text-emerald-950 flex items-center gap-2">
+                                <span>Official Degree Certificate Ready</span>
+                                <span className="font-mono-crypto px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px]">
+                                  {matchingCert?.certificate_id || certId}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-emerald-800 mt-0.5">
+                                Standardized diploma PDF generated with embedded QR verification code & SHA-256 hash.
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            onClick={() => handleDownloadCertificate(matchingCert?.certificate_id || certId)}
+                            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+                          >
+                            <Download className="w-4 h-4" />
+                            <span>Download PDF</span>
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>

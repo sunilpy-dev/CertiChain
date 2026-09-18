@@ -231,9 +231,18 @@ export const web3Service = {
    * @returns {Promise<{ transactionHash: string, blockNumber: number, blockHash: string, from: string, to: string, status: string, confirmations: number }>}
    */
   async issueCertificate(certificateId, rawCertificateHash) {
+    const correlationId = `web3-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] START issueCertificate()`, {
+      certificateId,
+      rawCertificateHash,
+      contractAddress: CONTRACT_ADDRESS,
+      chainId: HARDHAT_CHAIN_ID,
+    });
+
     if (!certificateId || typeof certificateId !== 'string' || !certificateId.trim()) {
       const error = new Error('A valid, non-empty certificate ID is required.');
       error.code = 'INVALID_CERTIFICATE_ID';
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] FAILURE - Invalid certificate ID`);
       throw error;
     }
 
@@ -243,21 +252,42 @@ export const web3Service = {
     const { provider, signer, address } = await this.connectWallet();
     await this.ensureCorrectNetwork(provider);
 
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] Wallet connected & network verified`, {
+      signerAddress: address,
+      contractAddress: CONTRACT_ADDRESS,
+      formattedHash,
+    });
+
     // 2. Initialize contract
     const contract = this.getContract(signer);
 
+    let tx;
     try {
       // 3. Send transaction
-      const tx = await contract.issueCertificate(certificateId.trim(), formattedHash);
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] START transaction submission via MetaMask...`);
+      tx = await contract.issueCertificate(certificateId.trim(), formattedHash);
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] SUCCESS - Transaction submitted to mempool, returned hash:`, tx.hash);
 
       // 4. Wait for 1 confirmation
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] START tx.wait(1)...`);
       const receipt = await tx.wait(1);
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] tx.wait(1) RESOLVED successfully:`, {
+        receiptStatus: receipt?.status,
+        receiptBlockNumber: Number(receipt?.blockNumber),
+        receiptBlockHash: receipt?.blockHash,
+        receiptFrom: receipt?.from,
+        receiptTo: receipt?.to,
+      });
 
       if (!receipt || receipt.status === 0) {
         const error = new Error('Transaction execution was reverted on the blockchain.');
         error.code = 'TRANSACTION_REVERTED';
+        console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] FAILURE - receipt.status is 0 / reverted`);
         throw error;
       }
+
+      const confirmations = typeof receipt.confirmations === 'function' ? await receipt.confirmations() : 1;
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] SUCCESS - Receipt confirmed with confirmations:`, confirmations);
 
       return {
         transactionHash: receipt.hash || tx.hash,
@@ -266,9 +296,15 @@ export const web3Service = {
         from: receipt.from || address,
         to: receipt.to || CONTRACT_ADDRESS,
         status: receipt.status === 1 ? 'CONFIRMED' : 'FAILED',
-        confirmations: typeof receipt.confirmations === 'function' ? await receipt.confirmations() : 1,
+        confirmations,
       };
     } catch (err) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx?.hash || 'NONE'}] FAILURE in issueCertificate() / tx.wait:`, {
+        errorMessage: err.message,
+        errorCode: err.code,
+        errorReason: err.reason,
+        txHash: tx?.hash,
+      });
       throw formatWeb3Error(err);
     }
   },
