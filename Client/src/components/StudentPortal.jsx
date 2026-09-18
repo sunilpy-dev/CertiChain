@@ -602,70 +602,170 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                       </div>
                     )}
 
-                    {/* 3-Step Milestone Pipeline */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 text-xs">
-                      {/* Milestone 1: Submission */}
-                      <div className="p-3 rounded border border-emerald-200 bg-emerald-50 text-emerald-900 space-y-1">
-                        <div className="flex items-center gap-1.5 font-bold">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>1. Request Submitted</span>
-                        </div>
-                        <div className="text-[11px] text-slate-600">
-                          {new Date(req.created_at).toLocaleString()}
-                        </div>
+                    {/* Student Request Lifecycle: Vertical Progress Timeline */}
+                    <div className="pt-3 pb-1 border-t border-slate-100">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">
+                        Request Lifecycle & Verification Pipeline
                       </div>
 
-                      {/* Milestone 2: Department Review */}
-                      <div
-                        className={`p-3 rounded border space-y-1 ${
-                          req.verified_at
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                            : req.status === 'REJECTED'
-                            ? 'bg-slate-50 border-slate-200 text-slate-400'
-                            : 'bg-amber-50 border-amber-200 text-amber-900'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 font-bold">
-                          {req.verified_at ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          ) : (
-                            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                          )}
-                          <span>2. Department Review</span>
-                        </div>
-                        <div className="text-[11px] text-slate-600">
-                          {req.verified_at
-                            ? `Verified on ${new Date(req.verified_at).toLocaleDateString()}`
-                            : req.status === 'REJECTED'
-                            ? 'Review concluded'
-                            : 'Awaiting Department Officer'}
-                        </div>
-                      </div>
+                      {(() => {
+                        const isDeptDone = Boolean(req.verified_at || ['DEPARTMENT_VERIFIED', 'APPROVED', 'ISSUED'].includes(req.status));
+                        const isDeptRejected = req.status === 'REJECTED' && !req.verified_at;
+                        const isDeptActive = req.status === 'PENDING_VERIFICATION';
 
-                      {/* Milestone 3: Registrar Approval */}
-                      <div
-                        className={`p-3 rounded border space-y-1 ${
-                          req.approved_at
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                            : 'bg-slate-50 border-slate-200 text-slate-400'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 font-bold">
-                          {req.approved_at ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          ) : (
-                            <Clock className="w-4 h-4 text-slate-400 shrink-0" />
-                          )}
-                          <span>3. Registrar Approval</span>
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {req.approved_at
-                            ? `Approved on ${new Date(req.approved_at).toLocaleDateString()}`
-                            : req.status === 'DEPARTMENT_VERIFIED'
-                            ? 'In Registrar Queue'
-                            : 'Pending prerequisites'}
-                        </div>
-                      </div>
+                        const isRegDone = Boolean(req.approved_at || ['APPROVED', 'ISSUED'].includes(req.status));
+                        const isRegRejected = req.status === 'REJECTED' && Boolean(req.verified_at);
+                        const isRegActive = req.status === 'DEPARTMENT_VERIFIED';
+
+                        const isIssueDone = req.status === 'ISSUED' || Boolean(req.certificate_id || req.issued_certificate_id);
+                        const isIssueActive = req.status === 'APPROVED';
+
+                        const steps = [
+                          {
+                            id: 'submitted',
+                            title: '1. Request Submitted',
+                            state: 'COMPLETED',
+                            timestamp: req.created_at ? new Date(req.created_at).toLocaleString() : null,
+                            description: 'Official degree issuance request registered in student registry portal.',
+                          },
+                          {
+                            id: 'dept',
+                            title: '2. Department Verification',
+                            state: isDeptRejected ? 'REJECTED' : isDeptDone ? 'COMPLETED' : isDeptActive ? 'ACTIVE' : 'PENDING',
+                            timestamp: req.verified_at ? new Date(req.verified_at).toLocaleDateString() : null,
+                            description: isDeptRejected
+                              ? (req.rejection_reason || 'Academic eligibility verification was not approved.')
+                              : isDeptDone
+                              ? 'Academic transcript, CGPA, and course credentials verified by Department Officer.'
+                              : isDeptActive
+                              ? 'Under evaluation by Department Officer for academic records check.'
+                              : 'Awaiting department verification clearance.',
+                          },
+                          {
+                            id: 'registrar',
+                            title: '3. Registrar Approval',
+                            state: isRegRejected ? 'REJECTED' : isRegDone ? 'COMPLETED' : isRegActive ? 'ACTIVE' : 'PENDING',
+                            timestamp: req.approved_at ? new Date(req.approved_at).toLocaleDateString() : null,
+                            description: isRegRejected
+                              ? (req.rejection_reason || 'Registrar institutional review concluded.')
+                              : isRegDone
+                              ? 'Institutional approval granted by Registrar.'
+                              : isRegActive
+                              ? 'Currently in Institutional Registrar approval queue.'
+                              : 'Pending department verification clearance.',
+                          },
+                          {
+                            id: 'issuance',
+                            title: '4. Blockchain Registration & Issuance',
+                            state: isIssueDone ? 'COMPLETED' : isIssueActive ? 'ACTIVE' : 'PENDING',
+                            timestamp: null,
+                            description: isIssueDone
+                              ? 'Official degree certificate generated with embedded QR verification code and cryptographic hash registered on the ledger.'
+                              : isIssueActive
+                              ? 'Approved by Registrar. Ready for official diploma PDF generation and blockchain registration.'
+                              : 'Pending institutional approval clearance.',
+                          },
+                        ];
+
+                        return (
+                          <div className="relative pl-1 sm:pl-2">
+                            {steps.map((step, idx) => {
+                              const isLast = idx === steps.length - 1;
+
+                              return (
+                                <div key={step.id} className="relative flex items-start gap-3.5 pb-5 last:pb-1">
+                                  {/* Vertical connecting line */}
+                                  {!isLast && (
+                                    <div
+                                      className={`absolute left-[15px] top-8 bottom-0 w-0.5 ${
+                                        step.state === 'COMPLETED' ? 'bg-emerald-400' : 'bg-slate-200'
+                                      }`}
+                                    />
+                                  )}
+
+                                  {/* Step Indicator Circle */}
+                                  <div className="relative z-10 shrink-0">
+                                    {step.state === 'COMPLETED' ? (
+                                      <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center ring-4 ring-emerald-50 shadow-xs">
+                                        <CheckCircle2 className="w-4 h-4" />
+                                      </div>
+                                    ) : step.state === 'ACTIVE' ? (
+                                      <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center ring-4 ring-blue-100 shadow-xs animate-pulse">
+                                        <Clock className="w-4 h-4" />
+                                      </div>
+                                    ) : step.state === 'REJECTED' ? (
+                                      <div className="w-8 h-8 rounded-full bg-rose-600 text-white flex items-center justify-center ring-4 ring-rose-100 shadow-xs">
+                                        <AlertCircle className="w-4 h-4" />
+                                      </div>
+                                    ) : (
+                                      <div className="w-8 h-8 rounded-full bg-white border-2 border-slate-300 text-slate-400 flex items-center justify-center text-xs font-bold">
+                                        <span className="w-2 h-2 rounded-full bg-slate-300" />
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {/* Step Details */}
+                                  <div className="min-w-0 flex-1 pt-1">
+                                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span
+                                          className={`text-xs sm:text-sm font-bold ${
+                                            step.state === 'COMPLETED'
+                                              ? 'text-slate-900'
+                                              : step.state === 'ACTIVE'
+                                              ? 'text-blue-900'
+                                              : step.state === 'REJECTED'
+                                              ? 'text-rose-900'
+                                              : 'text-slate-500'
+                                          }`}
+                                        >
+                                          {step.title}
+                                        </span>
+
+                                        {step.state === 'ACTIVE' && (
+                                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                                            Current Stage
+                                          </span>
+                                        )}
+                                        {step.state === 'COMPLETED' && (
+                                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                            Completed
+                                          </span>
+                                        )}
+                                        {step.state === 'REJECTED' && (
+                                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                            Rejected
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {step.timestamp && (
+                                        <span className="text-[11px] font-mono-crypto text-slate-500">
+                                          {step.timestamp}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <p
+                                      className={`text-xs mt-1 leading-relaxed ${
+                                        step.state === 'COMPLETED'
+                                          ? 'text-slate-600'
+                                          : step.state === 'ACTIVE'
+                                          ? 'text-blue-800 font-medium'
+                                          : step.state === 'REJECTED'
+                                          ? 'text-rose-700'
+                                          : 'text-slate-400'
+                                      }`}
+                                    >
+                                      {step.description}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Generated Certificate Download Callout */}

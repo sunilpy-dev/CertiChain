@@ -317,6 +317,12 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                         {req.status === 'PENDING_VERIFICATION' ? (
                           <div className="flex items-center justify-end gap-2">
                             <button
+                              onClick={() => setSelectedRequest(req)}
+                              className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                            >
+                              View Details
+                            </button>
+                            <button
                               onClick={() => handleVerify(req.id)}
                               disabled={actionLoading}
                               className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-emerald-700 hover:bg-emerald-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
@@ -333,20 +339,13 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                             >
                               Reject
                             </button>
-                            <button
-                              onClick={() => setSelectedRequest(req)}
-                              className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
-                              title="Inspect Snapshot"
-                            >
-                              <ChevronRight className="w-4 h-4" />
-                            </button>
                           </div>
                         ) : (
                           <button
                             onClick={() => setSelectedRequest(req)}
                             className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
                           >
-                            View Snapshot
+                            View Details
                           </button>
                         )}
                       </td>
@@ -388,17 +387,23 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                     <span className="text-[11px] text-slate-400">
                       {new Date(req.created_at).toLocaleDateString()}
                     </span>
 
                     {req.status === 'PENDING_VERIFICATION' ? (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          onClick={() => setSelectedRequest(req)}
+                          className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                        >
+                          View Details
+                        </button>
                         <button
                           onClick={() => handleVerify(req.id)}
                           disabled={actionLoading}
-                          className="px-3 py-1.5 rounded font-bold text-xs text-white bg-emerald-700 hover:bg-emerald-800 transition-colors shadow-xs disabled:opacity-50"
+                          className="px-3 py-1.5 rounded font-bold text-xs text-white bg-emerald-700 hover:bg-emerald-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
                         >
                           Verify
                         </button>
@@ -408,7 +413,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                             setRejectionReason('');
                           }}
                           disabled={actionLoading}
-                          className="px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50"
+                          className="px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
                         >
                           Reject
                         </button>
@@ -416,9 +421,9 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                     ) : (
                       <button
                         onClick={() => setSelectedRequest(req)}
-                        className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300"
+                        className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
                       >
-                        View Snapshot
+                        View Details
                       </button>
                     )}
                   </div>

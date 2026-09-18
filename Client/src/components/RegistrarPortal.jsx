@@ -654,6 +654,12 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                             {req.status === 'DEPARTMENT_VERIFIED' ? (
                               <div className="flex items-center justify-end gap-2">
                                 <button
+                                  onClick={() => setSelectedRequest(req)}
+                                  className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                >
+                                  View Details
+                                </button>
+                                <button
                                   onClick={() => handleApprove(req.id)}
                                   disabled={actionLoading}
                                   className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
@@ -670,16 +676,15 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                 >
                                   Reject
                                 </button>
-                                <button
-                                  onClick={() => setSelectedRequest(req)}
-                                  className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
-                                  title="Inspect Details"
-                                >
-                                  <ChevronRight className="w-4 h-4" />
-                                </button>
                               </div>
                             ) : req.status === 'APPROVED' ? (
                               <div className="flex items-center justify-end gap-2">
+                                <button
+                                  onClick={() => setSelectedRequest(req)}
+                                  className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                >
+                                  View Details
+                                </button>
                                 {req.certificate_id || req.issued_certificate_id ? (
                                   <button
                                     onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
@@ -700,13 +705,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                     <span>Generate PDF</span>
                                   </button>
                                 )}
-                                <button
-                                  onClick={() => setSelectedRequest(req)}
-                                  className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
-                                  title="Inspect Details"
-                                >
-                                  <ChevronRight className="w-4 h-4" />
-                                </button>
                               </div>
                             ) : (
                               <button
@@ -759,13 +757,19 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                         <span className="text-[11px] text-slate-400">
                           {new Date(req.created_at).toLocaleDateString()}
                         </span>
 
                         {req.status === 'DEPARTMENT_VERIFIED' ? (
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              onClick={() => setSelectedRequest(req)}
+                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                            >
+                              View Details
+                            </button>
                             <button
                               onClick={() => handleApprove(req.id)}
                               disabled={actionLoading}
@@ -783,16 +787,15 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                             >
                               Reject
                             </button>
-                            <button
-                              onClick={() => setSelectedRequest(req)}
-                              className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
-                              title="Inspect Details"
-                            >
-                              <ChevronRight className="w-4 h-4" />
-                            </button>
                           </div>
                         ) : req.status === 'APPROVED' ? (
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              onClick={() => setSelectedRequest(req)}
+                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                            >
+                              View Details
+                            </button>
                             {req.certificate_id || req.issued_certificate_id ? (
                               <button
                                 onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
@@ -813,12 +816,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                 <span>Generate PDF</span>
                               </button>
                             )}
-                            <button
-                              onClick={() => setSelectedRequest(req)}
-                              className="p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
-                            >
-                              <ChevronRight className="w-4 h-4" />
-                            </button>
                           </div>
                         ) : (
                           <button

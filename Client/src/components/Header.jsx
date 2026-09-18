@@ -1,7 +1,7 @@
 import React from 'react';
-import { Menu, LogOut, ShieldCheck } from 'lucide-react';
+import { Menu } from 'lucide-react';
 
-export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
+export const Header = ({ user, serverStatus, onOpenMobileMenu }) => {
   const getRoleLabel = (role) => {
     switch (role) {
       case 'PLATFORM_ADMIN':
@@ -25,7 +25,7 @@ export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
           {/* Mobile hamburger button */}
           <button
             onClick={onOpenMobileMenu}
-            className="lg:hidden p-2 rounded hover:bg-slate-100 text-slate-700 transition-colors"
+            className="lg:hidden p-2 rounded hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer"
             title="Open Navigation Menu"
           >
             <Menu className="w-5 h-5" />
@@ -53,7 +53,7 @@ export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
           </div>
         </div>
 
-        {/* Right: Server Status + User Identity & Actions */}
+        {/* Right: Server Status + User Identity */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Backend Status Pill (Hidden on mobile) */}
           <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-50 border border-slate-200 text-slate-600 text-xs">
@@ -70,7 +70,7 @@ export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
           {user && (
             <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 pl-2 sm:pl-3">
               <div className="text-right hidden sm:block">
-                <div className="text-xs font-bold text-[#0B192C] leading-snug truncate max-w-[160px]">
+                <div className="text-xs font-bold text-[#0B192C] leading-snug truncate max-w-[180px]">
                   {user.fullName || user.email}
                 </div>
                 <div className="flex items-center justify-end gap-1 text-[10px] text-slate-500">
@@ -82,19 +82,10 @@ export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
 
               {/* Mobile Role Badge */}
               <div className="sm:hidden text-right">
-                <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
                   {getRoleLabel(user.role)}
                 </span>
               </div>
-
-              <button
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-slate-700 hover:text-[#0B192C] hover:bg-slate-100 rounded border border-slate-300 transition-colors bg-white shadow-xs"
-                title="Sign out of current session"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign Out</span>
-              </button>
             </div>
           )}
         </div>
