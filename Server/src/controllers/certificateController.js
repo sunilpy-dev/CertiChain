@@ -25,6 +25,30 @@ const certificateController = {
   },
 
   /**
+   * POST /api/certificates/:certificateId/record-blockchain-tx
+   * Record confirmed blockchain issuance transaction
+   */
+  async recordBlockchainIssuance(req, res, next) {
+    try {
+      const { certificateId } = req.params;
+      const result = await certificateService.recordBlockchainIssuance(
+        req.user,
+        certificateId,
+        req.body,
+        req.ip
+      );
+
+      return res.status(200).json({
+        message: 'Certificate successfully registered on blockchain and issued.',
+        certificate: result.certificate,
+        blockchainTransaction: result.blockchainTransaction,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/certificates/my
    * Get all certificates for authenticated student
    */

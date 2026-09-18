@@ -38,19 +38,38 @@ test.before(async () => {
   await db.query(`
     INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
     VALUES ('f0000000-0000-0000-0000-000000000099', 'a0000000-0000-0000-0000-000000000002', NULL, 'INSTITUTION_ADMIN', 'IIT Registrar', 'registrar@iit.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
-    ON CONFLICT (email) DO NOTHING;
+    ON CONFLICT (id) DO NOTHING;
   `);
 
   await db.query(`
     INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
     VALUES ('f0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Priya Patel', 'priya.patel@student.nit.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
-    ON CONFLICT (email) DO NOTHING;
+    ON CONFLICT (id) DO NOTHING;
   `);
 
   await db.query(`
     INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
     VALUES ('e0000000-0000-0000-0000-000000000002', 'f0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000001', '2022-CSE-099', 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 9.10, 'Distinction')
     ON CONFLICT (institution_id, roll_number) DO NOTHING;
+  `);
+
+  // Clean up any existing requests for test users
+  await db.query(`
+    DELETE FROM audit_logs WHERE entity_type IN ('CERTIFICATE_REQUEST', 'CERTIFICATE') AND actor_user_id IN (
+      'f0000000-0000-0000-0000-000000000004',
+      'f0000000-0000-0000-0000-000000000005'
+    )
+  `);
+  await db.query(`
+    DELETE FROM blockchain_transactions WHERE certificate_id IN (
+      SELECT id FROM certificates WHERE student_id IN ('e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000002')
+    )
+  `);
+  await db.query(`
+    DELETE FROM certificates WHERE student_id IN ('e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000002')
+  `);
+  await db.query(`
+    DELETE FROM certificate_requests WHERE student_id IN ('e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000002')
   `);
 
   // Seeded Student 1 (Aarav Kumar - NIT)
@@ -142,7 +161,7 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
 
   // Setup: Create requests in various statuses for testing
   await t.test('0. Test Setup — Create prerequisite requests', async () => {
-    // 1. Create a request that will be approved
+    // 1. Create a request that will be approved (Student 1: Aarav)
     const res1 = await fetch(`${baseUrl}/api/certificate-requests`, {
       method: 'POST',
       headers: {
@@ -172,38 +191,35 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
     });
     assert.strictEqual(aRes.status, 200);
 
-    // 2. Create a request left in PENDING_VERIFICATION
+    // 2. Create a request left in PENDING_VERIFICATION (Student 2: Priya Patel)
     const res2 = await fetch(`${baseUrl}/api/certificate-requests`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${studentToken}`,
+        Authorization: `Bearer ${student2Token}`,
       },
       body: JSON.stringify({ request_reason: 'Pending request test' }),
     });
     const data2 = await res2.json();
+    assert.strictEqual(res2.status, 201);
     pendingRequestId = data2.request.id;
 
-    // 3. Create a request that gets REJECTED
-    const res3 = await fetch(`${baseUrl}/api/certificate-requests`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${studentToken}`,
-      },
-      body: JSON.stringify({ request_reason: 'Rejection test' }),
-    });
-    const data3 = await res3.json();
-    rejectedRequestId = data3.request.id;
-
-    await fetch(`${baseUrl}/api/certificate-requests/${rejectedRequestId}/reject`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${deptOfficerToken}`,
-      },
-      body: JSON.stringify({ reason: 'Course incomplete.' }),
-    });
+    // 3. Create a rejected request directly in DB for negative testing
+    const ins3 = await db.query(`
+      INSERT INTO certificate_requests (
+        student_id, department_id, requested_by, status, request_reason, rejection_reason
+      )
+      VALUES (
+        'e0000000-0000-0000-0000-000000000002',
+        'd0000000-0000-0000-0000-000000000001',
+        'f0000000-0000-0000-0000-000000000005',
+        'REJECTED',
+        'Rejection test',
+        'Course incomplete.'
+      )
+      RETURNING id
+    `);
+    rejectedRequestId = ins3.rows[0].id;
   });
 
   // 1. Authorization & Role Checks on Generation
@@ -415,9 +431,29 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
     });
   });
 
-  // 7. Secure PDF Download Endpoint
+  // 7. Secure PDF Download Endpoint with Lifecycle Enforcement
   await t.test('7. Secure PDF Download Stream (/api/certificates/:id/download)', async (st) => {
-    await st.test('Authorized student owner can download PDF with correct headers', async () => {
+    await st.test('Student cannot download certificate when status is APPROVED (403 CERTIFICATE_NOT_OFFICIALLY_ISSUED)', async () => {
+      const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
+        headers: { Authorization: `Bearer ${studentToken}` },
+      });
+      assert.strictEqual(res.status, 403);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'CERTIFICATE_NOT_OFFICIALLY_ISSUED');
+    });
+
+    await st.test('Authorized Institution Admin can download/preview APPROVED certificate PDF (200 OK)', async () => {
+      const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
+        headers: { Authorization: `Bearer ${registrarToken}` },
+      });
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.headers.get('content-type'), 'application/pdf');
+    });
+
+    await st.test('Authorized student owner can download official PDF once certificate is ISSUED', async () => {
+      // Transition to ISSUED for testing official student download
+      await db.query("UPDATE certificates SET status = 'ISSUED' WHERE certificate_id = $1;", [generatedCertificateId]);
+
       const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
         headers: { Authorization: `Bearer ${studentToken}` },
       });
@@ -431,11 +467,27 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
       assert.strictEqual(downloadHash, generatedCertHash, 'Downloaded file bytes match exact SHA-256');
     });
 
-    await st.test('Authorized Institution Admin can download certificate PDF', async () => {
+    await st.test('Unrelated student cannot download another student\'s certificate (403 Forbidden)', async () => {
       const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
-        headers: { Authorization: `Bearer ${registrarToken}` },
+        headers: { Authorization: `Bearer ${student2Token}` },
       });
-      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.status, 403);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'FORBIDDEN_RESOURCE_ACCESS');
+    });
+
+    await st.test('Student cannot download certificate when status is REVOKED (403 Forbidden)', async () => {
+      await db.query("UPDATE certificates SET status = 'REVOKED' WHERE certificate_id = $1;", [generatedCertificateId]);
+
+      const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
+        headers: { Authorization: `Bearer ${studentToken}` },
+      });
+      assert.strictEqual(res.status, 403);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'CERTIFICATE_NOT_OFFICIALLY_ISSUED');
+
+      // Reset status back to ISSUED
+      await db.query("UPDATE certificates SET status = 'ISSUED' WHERE certificate_id = $1;", [generatedCertificateId]);
     });
 
     await st.test('Unauthorized institution admin cannot download PDF (403 Forbidden)', async () => {
@@ -458,7 +510,7 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
     await st.test('Inspect authentic certificate PDF returns 200 VERIFIED match', async () => {
       // Download generated PDF to inspect
       const downloadRes = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
-        headers: { Authorization: `Bearer ${studentToken}` },
+        headers: { Authorization: `Bearer ${registrarToken}` },
       });
       const arrayBuffer = await downloadRes.arrayBuffer();
       const pdfBlob = new Blob([arrayBuffer], { type: 'application/pdf' });

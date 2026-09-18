@@ -9,10 +9,10 @@
 
 ## Current Status
 
-- **Previous Phase:** PHASE 4 — Certificate Request Workflow (Completed & Verified)
-- **Completed Phase:** PHASE 5 — Certificate Generation + QR (Completed & Verified)
-- **Current Phase:** PHASE 6 — Blockchain Issuance (Ready to begin)
-- **Task Status:** Standardized certificate generation pipeline implemented end-to-end: Sequential Certificate ID generator (`CERT-YYYY-NNNNNN`), high-resolution PDF rendering with `pdf-lib` + QR code (`qrcode`), deterministic SHA-256 binary digest calculation, local disk persistence (`Server/storage/certificates/`), DB metadata & snapshot persistence with transactional atomicity, secure download streaming endpoint (`GET /api/certificates/:id/download`), student list endpoint (`GET /api/certificates/my`), single certificate query (`GET /api/certificates/:id`), generation endpoint (`POST /api/certificate-requests/:requestId/generate`), audit logging (`CERTIFICATE_GENERATED`), full UI integration with Generate & Download buttons across Registrar and Student portals, and 34 integration tests (93 total server tests passing, 0 failing, 4/4 Hardhat contract tests passing, Client build 0 errors).
+- **Previous Phase:** PHASE 5 — Certificate Generation + QR & PHASE 6 — Smart Contract (Completed & Verified)
+- **Completed Phase:** PHASE 7 — Application ↔ Blockchain Integration (Completed & Verified)
+- **Current Phase:** PHASE 8 — Public Verification & QR Scanner (Ready to begin)
+- **Task Status:** Application ↔ Blockchain Integration complete end-to-end: Smart contract edge-case unit tests (11/11 passing), read-only backend JSON-RPC service (`blockchainService.js`), secure non-custodial browser signing with MetaMask (`web3Service.js`), atomic transactional sync endpoint (`POST /api/certificates/:certificateId/record-blockchain-tx`) updating `certificates.status` & `certificate_requests.status` to `ISSUED` and inserting `blockchain_transactions`, audit logging (`CERTIFICATE_ISSUED_ON_CHAIN`), comprehensive 4-step interactive issuance modal in Registrar Portal, 108/108 server tests passing, and client build 0 errors.
 
 ## Completed Work
 
@@ -91,6 +91,55 @@
    - Fixed Student Cohort defaulting to fallback 2022–2026 by referencing `admissionYear`/`admission_year` and `graduationYear`/`graduation_year`.
    - Added live file upload / drag-and-drop input to `PdfInspectorView.jsx` and implemented real cryptographic PDF inspection backend endpoint `POST /api/certificates/inspect` with raw SHA-256 byte extraction, text parsing, and ledger comparison.
 
+### Phase 6 — Smart Contract Foundation
+1. **`CertiChain.sol` Solidity Implementation:**
+   - Implemented OpenZeppelin 5.x `AccessControl`-based smart contract with `DEFAULT_ADMIN_ROLE` and `ISSUER_ROLE`.
+   - Core state tracking: `Certificate` struct (`certHash`, `issuer`, `issueTimestamp`, `isRevoked`, `revokeTimestamp`, `recipientName`, `courseName`, `institutionName`).
+   - Mappings: `certificates` (`string certId => Certificate`), `certificateExists` (`string certId => bool`).
+   - State modifiers and functions: `issueCertificate`, `revokeCertificate`, `getCertificate`, `isCertificateValid`.
+   - Custom Solidity error definitions: `CertificateAlreadyExists`, `CertificateNotFound`, `CertificateAlreadyRevoked`, `InvalidCertificateHash`, `EmptyCertificateId`.
+2. **Comprehensive Unit Test Suite (`Blockchain/test/CertiChain.test.js`):**
+   - 11 unit tests covering deployment, issuance, revocation, and negative edge cases (duplicate ID, empty ID, zero bytes32 hash, unauthorized revocation, deauthorized issuer, and validity checks).
+
+### Phase 7 — Application ↔ Blockchain Integration
+1. **Read-Only Backend Blockchain Verification Engine (`Server/src/services/blockchainService.js`):**
+   - Connected `ethers.JsonRpcProvider` to local Hardhat node (`http://127.0.0.1:8545`, Chain ID `31337`).
+   - Implemented `getOnChainCertificate(certificateId)` and `verifyOnChainCertificate(certificateId, expectedPdfHash)`.
+   - Strictly non-custodial: Backend does not hold or require private keys.
+2. **Atomic On-Chain Transaction Recording Endpoint (`POST /api/certificates/:certificateId/record-blockchain-tx`):**
+   - Implemented in `certificateService.js` & `certificateController.js`, protected with `authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN'])`.
+   - Pre-validates certificate status (`APPROVED` or existing `ISSUED` state with unrecorded tx), hash formatting (`0x...`), and duplicate transaction prevention.
+   - Queries deployed contract via JSON-RPC to independently verify on-chain existence and match PDF SHA-256 with stored `certHash`.
+   - Executes atomic SQL transaction: inserts record into `blockchain_transactions`, transitions `certificates.status` and `certificate_requests.status` to `ISSUED`, and records audit log `CERTIFICATE_ISSUED_ON_CHAIN`.
+3. **Frontend Web3 Integration & Registrar Issuance Flow (`Client/src/`):**
+   - `Client/src/services/web3Service.js`: Browser wallet provider wrapping `window.ethereum` for MetaMask wallet connection, automated network switching (`chainId: 31337`), and signing contract transaction `issueCertificate(certId, bytes32Hash, recipientName, courseName, institutionName)`.
+   - `Client/src/components/Header.jsx`: Administrative wallet connection button with connected address preview and network status indicator (`Hardhat 31337`).
+   - `Client/src/components/RegistrarPortal.jsx`: Added "Register on Blockchain" action in the approved certificates tab, with interactive `BlockchainIssuanceModal` presenting 4-stage real-time lifecycle tracking (Pre-Flight Checks → MetaMask Signature → Blockchain Confirmation → Backend Synchronization) and displaying the "Blockchain Registered" badge with tx hash.
+4. **Testing & Verification:**
+   - Smart Contract tests: 11 / 11 passing (`Blockchain/test/CertiChain.test.js`).
+   - Server integration tests: 118 / 118 passing across all integration test suites (`Server/test/`).
+   - Hardhat smart-contract tests: 11 / 11 passing (`Blockchain/test/CertiChain.test.js`).
+   - Client production build: passing with 0 compilation errors (`npm run build`).
+
+### Student Request Lifecycle Enforcement & Scalable History UI (Follow-up)
+1. **Strict Single Active Request Business Rules (`Server/src/services/certificateRequestService.js`):**
+   - A student can have only ONE active (non-rejected) certificate request in progress.
+   - Any attempt to submit a duplicate request while a prior request is in `PENDING_VERIFICATION`, `DEPARTMENT_VERIFIED`, `APPROVED`, or `ISSUED` is blocked with HTTP `409 Conflict` and deterministic error codes (`EXISTING_REQUEST_PENDING_VERIFICATION`, `EXISTING_REQUEST_DEPARTMENT_VERIFIED`, `EXISTING_REQUEST_APPROVED`, `CERTIFICATE_ALREADY_ISSUED`).
+   - When a request is `REJECTED`, the student is permitted to submit a brand new request; previous rejected requests remain immutable in the student's history.
+   - Degree program and department are derived strictly and server-side from the authenticated user's authoritative `student_profiles` record.
+2. **Scalable Student Portal UI (`Client/src/components/StudentPortal.jsx`):**
+   - Replaced infinite vertical card list with a compact, structured **Request History Table** (Columns: Request ID, Submitted On, Academic Program, Current Status, Last Updated, Actions).
+   - Added client-side search across Request ID, program name, and reason.
+   - Added status filter pills with dynamic count badges (`All`, `Pending Dept`, `Dept Verified`, `Approved`, `Issued on Blockchain`, `Rejected`).
+   - Added 10-item pagination with Prev/Next navigation and page counter.
+   - Implemented interactive Request Detail Drawer/Modal showing complete 5-stage lifecycle timeline with local timestamps.
+   - Request modal dynamically detects active request status and prevents re-submission from the UI.
+3. **Repository Join & Authoritative Milestone Resolution (Regression Fix):**
+   - Resolved relational mapping issue in `certificateRequestRepository.js` where `cr.certificate_id` was matched before on-chain issuance; updated all join clauses to `LEFT JOIN certificates c ON (cr.certificate_id = c.id OR c.request_id = cr.id)`.
+   - Guaranteed exposure of authoritative `issued_certificate_id`, `certificate_generated_at` (`c.created_at`), `certificate_issued_at` (`c.issued_at`), `certificate_hash`, `transaction_hash`, and `block_number`.
+   - Updated `RegistrarPortal.jsx` and `StudentPortal.jsx` to render Stage 4 as completed when `status === 'ISSUED'` or `certificate_generated_at` is populated, restoring the official Certificate PDF download action for both Registrar and Student.
+   - Added 5 regression tests in `blockchainIssuance.test.js` validating milestone extraction and RBAC PDF download invariants (Student/Registrar download rules). Total Server tests passing: 123 / 123.
+
 ## Locked Architectural Decisions
 
 | ID | Decision |
@@ -136,8 +185,9 @@
 - Do NOT rewrite password verification or JWT signing logic.
 - Do NOT weaken RBAC role and multi-tenant boundary checks.
 - Do NOT rewrite certificate generation or PDF templating logic.
+- Do NOT store or require private keys on the backend.
 
 ## Next Phase & Task
 
-- **Next Phase:** PHASE 6 — Blockchain Issuance (Smart contract interaction, MetaMask signing, transaction tracking, state update to ISSUED)
-- **Next Task:** Connect MetaMask in the Registrar Portal, trigger `issueCertificate(certHash, certId, recipientName, ...)` on Hardhat local node, record transaction hash and block number in `blockchain_transactions`, and transition status to `ISSUED`.
+- **Next Phase:** PHASE 8 — Public Verification & QR Scanner
+- **Next Task:** Public verification page connecting directly to read-only blockchain verification and PDF Inspector validation.

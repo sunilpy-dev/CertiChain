@@ -11,6 +11,7 @@ let baseUrl;
 
 // Seeded user tokens
 let studentToken;
+let student2Token;
 let deptOfficerToken;
 let registrarToken;
 let platformAdminToken;
@@ -21,26 +22,91 @@ test.before(async () => {
   const port = server.address().port;
   baseUrl = `http://localhost:${port}`;
 
+  // Ensure student 2 exists in DB for multi-student lifecycle testing
+  await db.query(`
+    INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
+    VALUES ('f0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Priya Patel', 'priya.patel@student.nit.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+    ON CONFLICT (id) DO NOTHING;
+  `);
+
+  await db.query(`
+    INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
+    VALUES ('e0000000-0000-0000-0000-000000000002', 'f0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000001', '2022-CSE-099', 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 9.10, 'Distinction')
+    ON CONFLICT (institution_id, roll_number) DO NOTHING;
+  `);
+
+  // Clean up any existing test records for test students to ensure deterministic test isolation
+  await db.query(`
+    DELETE FROM audit_logs WHERE entity_type IN ('CERTIFICATE_REQUEST', 'CERTIFICATE') AND actor_user_id IN (
+      'f0000000-0000-0000-0000-000000000004',
+      'f0000000-0000-0000-0000-000000000005'
+    )
+  `);
+  await db.query(`
+    DELETE FROM blockchain_transactions WHERE certificate_id IN (
+      SELECT id FROM certificates WHERE student_id IN ('e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000002')
+    )
+  `);
+  await db.query(`
+    DELETE FROM certificates WHERE student_id IN ('e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000002')
+  `);
+  await db.query(`
+    DELETE FROM certificate_requests WHERE student_id IN ('e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000002')
+  `);
+
   studentToken = jwt.sign(
-    { id: 'f0000000-0000-0000-0000-000000000004', email: 'aarav.kumar@student.nit.local', role: 'STUDENT' },
+    {
+      id: 'f0000000-0000-0000-0000-000000000004',
+      email: 'aarav.kumar@student.nit.local',
+      role: 'STUDENT',
+      institutionId: 'a0000000-0000-0000-0000-000000000001',
+      departmentId: 'd0000000-0000-0000-0000-000000000001',
+    },
+    config.jwt.secret,
+    { expiresIn: '1h' }
+  );
+
+  student2Token = jwt.sign(
+    {
+      id: 'f0000000-0000-0000-0000-000000000005',
+      email: 'priya.patel@student.nit.local',
+      role: 'STUDENT',
+      institutionId: 'a0000000-0000-0000-0000-000000000001',
+      departmentId: 'd0000000-0000-0000-0000-000000000001',
+    },
     config.jwt.secret,
     { expiresIn: '1h' }
   );
 
   deptOfficerToken = jwt.sign(
-    { id: 'f0000000-0000-0000-0000-000000000003', email: 'officer.cse@nit.local', role: 'DEPARTMENT_OFFICER' },
+    {
+      id: 'f0000000-0000-0000-0000-000000000003',
+      email: 'officer.cse@nit.local',
+      role: 'DEPARTMENT_OFFICER',
+      institutionId: 'a0000000-0000-0000-0000-000000000001',
+      departmentId: 'd0000000-0000-0000-0000-000000000001',
+    },
     config.jwt.secret,
     { expiresIn: '1h' }
   );
 
   registrarToken = jwt.sign(
-    { id: 'f0000000-0000-0000-0000-000000000002', email: 'registrar@nit.local', role: 'INSTITUTION_ADMIN' },
+    {
+      id: 'f0000000-0000-0000-0000-000000000002',
+      email: 'registrar@nit.local',
+      role: 'INSTITUTION_ADMIN',
+      institutionId: 'a0000000-0000-0000-0000-000000000001',
+    },
     config.jwt.secret,
     { expiresIn: '1h' }
   );
 
   platformAdminToken = jwt.sign(
-    { id: 'f0000000-0000-0000-0000-000000000001', email: 'admin@certichain.local', role: 'PLATFORM_ADMIN' },
+    {
+      id: 'f0000000-0000-0000-0000-000000000001',
+      email: 'admin@certichain.local',
+      role: 'PLATFORM_ADMIN',
+    },
     config.jwt.secret,
     { expiresIn: '1h' }
   );
@@ -50,7 +116,7 @@ test.after(() => {
   if (server) server.close();
 });
 
-test('Certificate Request Workflow Test Suite', async (t) => {
+test('Certificate Request Workflow & Strict Single Active Request Lifecycle Suite', async (t) => {
   let testRequestId;
   let testRequestId2;
 
@@ -109,7 +175,7 @@ test('Certificate Request Workflow Test Suite', async (t) => {
       testRequestId = data.request.id;
     });
 
-    await st.test('Student creates a second request for rejection test', async () => {
+    await st.test('Duplicate prevention: Student blocked from submitting second request while PENDING_VERIFICATION', async () => {
       const res = await fetch(`${baseUrl}/api/certificate-requests`, {
         method: 'POST',
         headers: {
@@ -117,13 +183,13 @@ test('Certificate Request Workflow Test Suite', async (t) => {
           Authorization: `Bearer ${studentToken}`,
         },
         body: JSON.stringify({
-          request_reason: 'Duplicate request intended for rejection testing',
+          request_reason: 'Second duplicate request while first is pending verification',
         }),
       });
 
-      assert.strictEqual(res.status, 201);
+      assert.strictEqual(res.status, 409);
       const data = await res.json();
-      testRequestId2 = data.request.id;
+      assert.strictEqual(data.error.code, 'EXISTING_REQUEST_PENDING_VERIFICATION');
     });
 
     await st.test('Non-student cannot create certificate request', async () => {
@@ -203,6 +269,23 @@ test('Certificate Request Workflow Test Suite', async (t) => {
       assert.ok(data.request.verified_at);
     });
 
+    await st.test('Duplicate prevention: Student blocked from submitting second request while DEPARTMENT_VERIFIED', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${studentToken}`,
+        },
+        body: JSON.stringify({
+          request_reason: 'Second duplicate request while first is department verified',
+        }),
+      });
+
+      assert.strictEqual(res.status, 409);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'EXISTING_REQUEST_DEPARTMENT_VERIFIED');
+    });
+
     await st.test('Officer cannot re-verify an already verified request', async () => {
       const res = await fetch(`${baseUrl}/api/certificate-requests/${testRequestId}/verify`, {
         method: 'POST',
@@ -234,9 +317,65 @@ test('Certificate Request Workflow Test Suite', async (t) => {
       assert.ok(data.request.approved_by);
       assert.ok(data.request.approved_at);
     });
+
+    await st.test('Duplicate prevention: Student blocked from submitting second request while APPROVED', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${studentToken}`,
+        },
+        body: JSON.stringify({
+          request_reason: 'Second duplicate request while first is approved',
+        }),
+      });
+
+      assert.strictEqual(res.status, 409);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'EXISTING_REQUEST_APPROVED');
+    });
   });
 
-  await t.test('6. Rejection Workflow (POST /api/certificate-requests/:id/reject)', async (st) => {
+  await t.test('6. Duplicate Prevention when Certificate is ISSUED', async (st) => {
+    await st.test('Student blocked from submitting request once certificate is ISSUED', async () => {
+      // Simulate completed issuance state for testRequestId
+      await db.query(`UPDATE certificate_requests SET status = 'ISSUED' WHERE id = $1`, [testRequestId]);
+
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${studentToken}`,
+        },
+        body: JSON.stringify({
+          request_reason: 'Request after degree already issued',
+        }),
+      });
+
+      assert.strictEqual(res.status, 409);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'CERTIFICATE_ALREADY_ISSUED');
+    });
+  });
+
+  await t.test('7. Rejection Lifecycle & Subsequent Re-submission (Priya Patel)', async (st) => {
+    await st.test('Student 2 (Priya Patel) submits initial request', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${student2Token}`,
+        },
+        body: JSON.stringify({
+          request_reason: 'First request for Priya that will get rejected',
+        }),
+      });
+
+      assert.strictEqual(res.status, 201);
+      const data = await res.json();
+      testRequestId2 = data.request.id;
+    });
+
     await st.test('Rejection requires non-empty reason', async () => {
       const res = await fetch(`${baseUrl}/api/certificate-requests/${testRequestId2}/reject`, {
         method: 'POST',
@@ -279,9 +418,40 @@ test('Certificate Request Workflow Test Suite', async (t) => {
       });
       assert.strictEqual(approveRes.status, 400);
     });
+
+    await st.test('After rejection, student IS PERMITTED to submit a new request', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${student2Token}`,
+        },
+        body: JSON.stringify({
+          request_reason: 'Resubmitting after fulfilling missing lab credits requirement.',
+        }),
+      });
+
+      assert.strictEqual(res.status, 201);
+      const data = await res.json();
+      assert.ok(data.request);
+      assert.strictEqual(data.request.status, 'PENDING_VERIFICATION');
+      assert.notStrictEqual(data.request.id, testRequestId2);
+    });
+
+    await st.test('Student history retains both the rejected request and the new pending request', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        headers: { Authorization: `Bearer ${student2Token}` },
+      });
+      assert.strictEqual(res.status, 200);
+      const data = await res.json();
+      assert.ok(Array.isArray(data.requests));
+      assert.strictEqual(data.requests.length, 2);
+      assert.ok(data.requests.some((r) => r.id === testRequestId2 && r.status === 'REJECTED'));
+      assert.ok(data.requests.some((r) => r.status === 'PENDING_VERIFICATION'));
+    });
   });
 
-  await t.test('7. Audit Logging Verification', async () => {
+  await t.test('8. Audit Logging Verification', async () => {
     const { rows } = await db.query(
       `SELECT action, entity_id FROM audit_logs WHERE entity_id = $1 ORDER BY created_at ASC`,
       [testRequestId]

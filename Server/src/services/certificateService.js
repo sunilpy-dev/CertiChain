@@ -7,9 +7,11 @@ const {
   certificateRepository,
   certificateRequestRepository,
   studentProfileRepository,
+  blockchainTransactionRepository,
   auditLogRepository,
 } = require('../repositories');
 const certificatePdfService = require('./certificatePdfService');
+const blockchainService = require('./blockchainService');
 
 const certificateService = {
   /**
@@ -195,13 +197,184 @@ const certificateService = {
   },
 
   /**
-   * Get certificate by Certificate ID or UUID
+   * Record confirmed blockchain issuance transaction for an APPROVED certificate
+   */
+  async recordBlockchainIssuance(user, certificateIdentifier, txData, ipAddress = null) {
+    // 1. Role verification: Only INSTITUTION_ADMIN or PLATFORM_ADMIN
+    if (user.role !== 'INSTITUTION_ADMIN' && user.role !== 'PLATFORM_ADMIN') {
+      const error = new Error('Only Institution Admins (Registrars) or Platform Admins can register certificates on blockchain.');
+      error.status = 403;
+      error.code = 'FORBIDDEN_ROLE';
+      throw error;
+    }
+
+    // 2. Locate certificate
+    let certificate = await certificateRepository.resolveCertificate(certificateIdentifier);
+    if (!certificate) {
+      const error = new Error('Certificate not found.');
+      error.status = 404;
+      error.code = 'CERTIFICATE_NOT_FOUND';
+      throw error;
+    }
+
+    // 3. Institution scope check
+    if (user.role === 'INSTITUTION_ADMIN' && certificate.institution_id !== user.institutionId) {
+      const error = new Error('Access denied: Certificate does not belong to your institution.');
+      error.status = 403;
+      error.code = 'FORBIDDEN_INSTITUTION_ACCESS';
+      throw error;
+    }
+
+    // 4. State validation: Must be APPROVED or ISSUING
+    if (certificate.status === 'ISSUED') {
+      const error = new Error(`Certificate '${certificate.certificate_id}' has already been registered on the blockchain.`);
+      error.status = 409;
+      error.code = 'CERTIFICATE_ALREADY_ISSUED';
+      throw error;
+    }
+    if (certificate.status !== 'APPROVED' && certificate.status !== 'ISSUING') {
+      const error = new Error(`Cannot issue certificate with status '${certificate.status}'. Expected 'APPROVED'.`);
+      error.status = 400;
+      error.code = 'INVALID_STATUS_FOR_ISSUANCE';
+      throw error;
+    }
+
+    // 5. Transaction payload validation
+    const { transactionHash, walletAddress, blockNumber, confirmations = 1 } = txData || {};
+    if (!transactionHash || typeof transactionHash !== 'string') {
+      const error = new Error('Transaction hash is required.');
+      error.status = 400;
+      error.code = 'TRANSACTION_HASH_REQUIRED';
+      throw error;
+    }
+
+    const cleanTxHash = transactionHash.trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(cleanTxHash)) {
+      const error = new Error('Invalid transaction hash format. Expected 0x prefixed 64-character hexadecimal string.');
+      error.status = 400;
+      error.code = 'INVALID_TRANSACTION_HASH';
+      throw error;
+    }
+
+    if (!walletAddress || typeof walletAddress !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(walletAddress.trim())) {
+      const error = new Error('Invalid wallet address format. Expected 42-character Ethereum address.');
+      error.status = 400;
+      error.code = 'INVALID_WALLET_ADDRESS';
+      throw error;
+    }
+
+    // 6. Check for duplicate transaction hash
+    const existingTx = await blockchainTransactionRepository.findByTransactionHash(cleanTxHash);
+    if (existingTx) {
+      const error = new Error('This transaction hash has already been registered.');
+      error.status = 409;
+      error.code = 'DUPLICATE_TRANSACTION_HASH';
+      throw error;
+    }
+
+    // 7. Independent backend on-chain verification via read-only JSON-RPC provider
+    await blockchainService.verifyOnChainCertificate(certificate.certificate_id, certificate.certificate_hash);
+
+    // 8. Atomic database transaction
+    const client = await db.getClient();
+    try {
+      await client.query('BEGIN');
+
+      const issuedAt = new Date();
+
+      // Update certificate status -> ISSUED
+      const updatedCertificate = await certificateRepository.updateStatus(
+        certificate.certificate_id,
+        {
+          status: 'ISSUED',
+          issued_at: issuedAt,
+        },
+        client
+      );
+
+      // Update associated request status -> ISSUED if present or find active student request
+      let targetRequestId = certificate.request_id;
+      if (!targetRequestId) {
+        const studentReq = await client.query(
+          `SELECT id FROM certificate_requests 
+           WHERE student_id = $1 AND status IN ('APPROVED', 'ISSUING', 'ISSUED') 
+           ORDER BY created_at DESC LIMIT 1`,
+          [certificate.student_id]
+        );
+        if (studentReq.rows.length > 0) {
+          targetRequestId = studentReq.rows[0].id;
+          await client.query(
+            `UPDATE certificates SET request_id = $1 WHERE id = $2`,
+            [targetRequestId, certificate.id]
+          );
+        }
+      }
+
+      if (targetRequestId) {
+        await certificateRequestRepository.updateStatus(
+          targetRequestId,
+          {
+            status: 'ISSUED',
+            certificate_id: certificate.id,
+          },
+          client
+        );
+      }
+
+      // Insert blockchain transaction record
+      const txRecord = await blockchainTransactionRepository.create(
+        {
+          certificate_id: certificate.id,
+          tx_type: 'ISSUE',
+          transaction_hash: cleanTxHash,
+          wallet_address: walletAddress.trim(),
+          block_number: blockNumber ? Number(blockNumber) : null,
+          confirmations: Number(confirmations) || 1,
+          status: 'CONFIRMED',
+        },
+        client
+      );
+
+      // Audit log event
+      await auditLogRepository.create(
+        {
+          actor_user_id: user.id,
+          institution_id: certificate.institution_id,
+          action: 'CERTIFICATE_ISSUED_ON_CHAIN',
+          entity_type: 'CERTIFICATE',
+          entity_id: certificate.id,
+          metadata: {
+            certificate_id: certificate.certificate_id,
+            transaction_hash: cleanTxHash,
+            wallet_address: walletAddress.trim(),
+            block_number: blockNumber ? Number(blockNumber) : null,
+            certificate_hash: certificate.certificate_hash,
+            issued_at: issuedAt,
+          },
+          ip_address: ipAddress,
+        },
+        client
+      );
+
+      await client.query('COMMIT');
+
+      return {
+        certificate: updatedCertificate,
+        blockchainTransaction: txRecord,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+
+  /**
+   * Get certificate by Certificate ID, Certificate UUID, or Request UUID
    */
   async getCertificateById(user, certificateIdentifier) {
-    let certificate = await certificateRepository.findByCertificateId(certificateIdentifier);
-    if (!certificate) {
-      certificate = await certificateRepository.findById(certificateIdentifier);
-    }
+    const certificate = await certificateRepository.resolveCertificate(certificateIdentifier);
 
     if (!certificate) {
       const error = new Error('Certificate not found.');
@@ -255,6 +428,24 @@ const certificateService = {
    */
   async getCertificatePdfStream(user, certificateIdentifier) {
     const certificate = await this.getCertificateById(user, certificateIdentifier);
+
+    // Student restriction: Students can only download official certificates once registered on blockchain (ISSUED)
+    if (user.role === 'STUDENT' && certificate.status !== 'ISSUED') {
+      const error = new Error(
+        `Official degree certificate download is available only after blockchain registration is complete (Current status: ${certificate.status}).`
+      );
+      error.status = 403;
+      error.code = 'CERTIFICATE_NOT_OFFICIALLY_ISSUED';
+      throw error;
+    }
+
+    // REVOKED restriction: Revoked certificates cannot be downloaded by anyone
+    if (certificate.status === 'REVOKED') {
+      const error = new Error('This certificate has been revoked and cannot be downloaded.');
+      error.status = 403;
+      error.code = 'CERTIFICATE_REVOKED';
+      throw error;
+    }
 
     const fileName = `${certificate.certificate_id}.pdf`;
     const filePath = path.join(config.storage.certificatesDir, fileName);

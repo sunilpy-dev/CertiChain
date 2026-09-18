@@ -1,7 +1,55 @@
-import React from 'react';
-import { Menu, LogOut, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Menu, Wallet } from 'lucide-react';
+import { web3Service } from '../services/web3Service';
 
 export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
+  const [walletAddress, setWalletAddress] = useState(null);
+  const [chainId, setChainId] = useState(null);
+  const [walletLoading, setWalletLoading] = useState(false);
+
+  const isAdminRole = user?.role === 'INSTITUTION_ADMIN' || user?.role === 'PLATFORM_ADMIN';
+
+  useEffect(() => {
+    if (!isAdminRole || !web3Service.isMetaMaskInstalled()) return;
+
+    // Check currently connected account without prompting
+    web3Service.getConnectedAccount().then((acc) => setWalletAddress(acc));
+    web3Service.getCurrentChainId().then((cid) => setChainId(cid));
+
+    const handleAccountsChanged = (accounts) => {
+      setWalletAddress(accounts && accounts.length > 0 ? accounts[0] : null);
+    };
+
+    const handleChainChanged = (hexChainId) => {
+      setChainId(parseInt(hexChainId, 16));
+    };
+
+    if (window.ethereum) {
+      window.ethereum.on?.('accountsChanged', handleAccountsChanged);
+      window.ethereum.on?.('chainChanged', handleChainChanged);
+    }
+
+    return () => {
+      if (window.ethereum) {
+        window.ethereum.removeListener?.('accountsChanged', handleAccountsChanged);
+        window.ethereum.removeListener?.('chainChanged', handleChainChanged);
+      }
+    };
+  }, [user]);
+
+  const handleConnectWallet = async () => {
+    setWalletLoading(true);
+    try {
+      const res = await web3Service.connectWallet();
+      setWalletAddress(res.address);
+      setChainId(res.chainId);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setWalletLoading(false);
+    }
+  };
+
   const getRoleLabel = (role) => {
     switch (role) {
       case 'PLATFORM_ADMIN':
@@ -53,7 +101,7 @@ export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
           </div>
         </div>
 
-        {/* Right: Server Status + User Identity & Actions */}
+        {/* Right: Server Status + Wallet Status + User Identity & Actions */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Backend Status Pill (Hidden on mobile) */}
           <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-50 border border-slate-200 text-slate-600 text-xs">
@@ -66,6 +114,33 @@ export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
               API: {serverStatus?.status === 'ok' ? 'Online' : 'Connecting'}
             </span>
           </div>
+
+          {/* Administrative Wallet Pill */}
+          {isAdminRole && (
+            <div className="hidden md:flex items-center">
+              {walletAddress ? (
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-purple-50 border border-purple-200 text-purple-900 text-xs shadow-2xs">
+                  <div className="w-2 h-2 rounded-full bg-purple-600 shrink-0" />
+                  <span className="font-mono-crypto font-bold text-[11px]">
+                    {walletAddress.slice(0, 6)}...{walletAddress.slice(-4)}
+                  </span>
+                  <span className="text-[10px] px-1 py-0.2 rounded bg-purple-100 text-purple-800 font-semibold border border-purple-200">
+                    {chainId === 31337 ? 'Hardhat 31337' : `Chain ${chainId || '?'}`}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  onClick={handleConnectWallet}
+                  disabled={walletLoading}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                  title="Connect MetaMask Wallet for Blockchain Issuance"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Connect Wallet</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {user && (
             <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 pl-2 sm:pl-3">
@@ -86,15 +161,6 @@ export const Header = ({ user, onLogout, serverStatus, onOpenMobileMenu }) => {
                   {getRoleLabel(user.role)}
                 </span>
               </div>
-
-              <button
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-slate-700 hover:text-[#0B192C] hover:bg-slate-100 rounded border border-slate-300 transition-colors bg-white shadow-xs"
-                title="Sign out of current session"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign Out</span>
-              </button>
             </div>
           )}
         </div>
