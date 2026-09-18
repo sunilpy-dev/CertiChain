@@ -36,4 +36,11 @@ router.get(
   certificateController.downloadCertificate
 );
 
+// Record and verify on-chain issuance transaction
+router.post(
+  '/:certificateId/record-blockchain-tx',
+  authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']),
+  certificateController.recordBlockchainTransaction
+);
+
 module.exports = router;

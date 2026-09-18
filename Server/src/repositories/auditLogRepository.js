@@ -1,7 +1,7 @@
-﻿const db = require('../config/db');
+const db = require('../config/db');
 
 const auditLogRepository = {
-  async create({ actor_user_id, institution_id, action, entity_type, entity_id, metadata, ip_address }) {
+  async create({ actor_user_id, institution_id, action, entity_type, entity_id, metadata, ip_address }, client = db) {
     const query = `
       INSERT INTO audit_logs (
         actor_user_id, institution_id, action, entity_type, entity_id, metadata, ip_address
@@ -9,7 +9,7 @@ const auditLogRepository = {
       VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *;
     `;
-    const { rows } = await db.query(query, [
+    const { rows } = await client.query(query, [
       actor_user_id || null,
       institution_id || null,
       action,

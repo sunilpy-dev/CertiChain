@@ -1,0 +1,304 @@
+import { ethers } from 'ethers';
+import {
+  HARDHAT_CHAIN_ID,
+  HARDHAT_CHAIN_ID_HEX,
+  HARDHAT_NETWORK_PARAMS,
+  CONTRACT_ADDRESS,
+  CERTICHAIN_ABI,
+} from '../config/blockchain';
+
+/**
+ * Format and normalize error objects for user-friendly UI display
+ */
+export const formatWeb3Error = (error) => {
+  if (!error) {
+    return new Error('An unknown Web3 error occurred.');
+  }
+
+  // 1. User rejection / cancellation in MetaMask
+  if (
+    error.code === 4001 ||
+    error.code === 'ACTION_REJECTED' ||
+    error.info?.error?.code === 4001 ||
+    error.message?.includes('user rejected') ||
+    error.message?.includes('User rejected') ||
+    error.message?.includes('ACTION_REJECTED')
+  ) {
+    const err = new Error('Transaction was rejected by the user in MetaMask.');
+    err.code = 'TRANSACTION_REJECTED';
+    return err;
+  }
+
+  // 2. MetaMask not installed / window.ethereum missing
+  if (error.code === 'METAMASK_NOT_FOUND') {
+    return error;
+  }
+
+  // 3. Network mismatch
+  if (error.code === 'NETWORK_MISMATCH') {
+    return error;
+  }
+
+  // 4. Smart contract custom error / revert reasons
+  const rawMsg = error.reason || error.info?.error?.message || error.message || '';
+
+  if (rawMsg.includes('Certificate already exists')) {
+    const err = new Error(
+      'This certificate ID has already been registered on the blockchain.'
+    );
+    err.code = 'CERTIFICATE_ALREADY_ON_CHAIN';
+    return err;
+  }
+
+  if (rawMsg.includes('Caller is not an authorized issuer')) {
+    const err = new Error(
+      'The connected MetaMask account is not authorized as an institutional certificate issuer on this contract.'
+    );
+    err.code = 'UNAUTHORIZED_ISSUER_WALLET';
+    return err;
+  }
+
+  if (rawMsg.includes('Certificate ID cannot be empty')) {
+    const err = new Error('Certificate identifier cannot be empty.');
+    err.code = 'INVALID_CERTIFICATE_ID';
+    return err;
+  }
+
+  if (rawMsg.includes('Certificate hash cannot be empty')) {
+    const err = new Error('Certificate cryptographic hash cannot be empty.');
+    err.code = 'INVALID_CERTIFICATE_HASH';
+    return err;
+  }
+
+  // Generic fallback preserving code where available
+  const fallbackErr = new Error(rawMsg || 'Blockchain transaction failed.');
+  fallbackErr.code = error.code || 'BLOCKCHAIN_ERROR';
+  fallbackErr.details = error;
+  return fallbackErr;
+};
+
+export const web3Service = {
+  /**
+   * Check if MetaMask extension is present in browser environment
+   */
+  isMetaMaskAvailable() {
+    return typeof window !== 'undefined' && Boolean(window.ethereum);
+  },
+
+  /**
+   * Ensure MetaMask is available; throw structured error otherwise
+   */
+  ensureMetaMask() {
+    if (!this.isMetaMaskAvailable()) {
+      const error = new Error(
+        'MetaMask extension was not detected. Please install MetaMask to perform blockchain registration.'
+      );
+      error.code = 'METAMASK_NOT_FOUND';
+      throw error;
+    }
+  },
+
+  /**
+   * Connect to MetaMask wallet and request account authorization
+   * @returns {Promise<{ provider: ethers.BrowserProvider, signer: ethers.JsonRpcSigner, address: string, chainId: number }>}
+   */
+  async connectWallet() {
+    this.ensureMetaMask();
+
+    try {
+      // Request user account authorization
+      await window.ethereum.request({ method: 'eth_requestAccounts' });
+
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const signer = await provider.getSigner();
+      const address = await signer.getAddress();
+      const network = await provider.getNetwork();
+      const chainId = Number(network.chainId);
+
+      return {
+        provider,
+        signer,
+        address,
+        chainId,
+      };
+    } catch (err) {
+      throw formatWeb3Error(err);
+    }
+  },
+
+  /**
+   * Validate that connected network is Hardhat local node (chainId: 31337)
+   * @param {ethers.BrowserProvider} provider
+   * @returns {Promise<boolean>}
+   */
+  async validateNetwork(provider) {
+    const network = await provider.getNetwork();
+    const chainId = Number(network.chainId);
+    return chainId === HARDHAT_CHAIN_ID;
+  },
+
+  /**
+   * Attempt to switch to or add the Hardhat Local Node (chainId: 31337)
+   */
+  async switchOrAddHardhatNetwork() {
+    this.ensureMetaMask();
+
+    try {
+      await window.ethereum.request({
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: HARDHAT_CHAIN_ID_HEX }],
+      });
+    } catch (switchError) {
+      // Error code 4902 indicates that the chain has not been added to MetaMask
+      if (switchError.code === 4902 || switchError.info?.error?.code === 4902) {
+        try {
+          await window.ethereum.request({
+            method: 'wallet_addEthereumChain',
+            params: [HARDHAT_NETWORK_PARAMS],
+          });
+        } catch (addError) {
+          throw formatWeb3Error(addError);
+        }
+      } else {
+        throw formatWeb3Error(switchError);
+      }
+    }
+  },
+
+  /**
+   * Ensure the connected provider is on Hardhat local node; auto-switch if needed
+   * @param {ethers.BrowserProvider} provider
+   */
+  async ensureCorrectNetwork(provider) {
+    const isCorrect = await this.validateNetwork(provider);
+    if (!isCorrect) {
+      // Try switching
+      await this.switchOrAddHardhatNetwork();
+      // Re-verify after switch attempt
+      const updatedNetwork = await provider.getNetwork();
+      if (Number(updatedNetwork.chainId) !== HARDHAT_CHAIN_ID) {
+        const error = new Error(
+          `Connected network mismatch. Expected Hardhat Local Node (Chain ID ${HARDHAT_CHAIN_ID}), but found Chain ID ${Number(
+            updatedNetwork.chainId
+          )}.`
+        );
+        error.code = 'NETWORK_MISMATCH';
+        throw error;
+      }
+    }
+  },
+
+  /**
+   * Initialize a Contract instance with signer or provider
+   * @param {ethers.Signer | ethers.Provider} signerOrProvider
+   * @returns {ethers.Contract}
+   */
+  getContract(signerOrProvider) {
+    return new ethers.Contract(CONTRACT_ADDRESS, CERTICHAIN_ABI, signerOrProvider);
+  },
+
+  /**
+   * Format and validate authoritative SHA-256 hash into bytes32 hex string
+   * Input from DB: 64 lowercase hex characters without '0x' (e.g., "6637...")
+   * Output for Contract: '0x' + 64 hex characters (32 bytes)
+   * @param {string} rawHash
+   * @returns {string} Formatted bytes32 hex string
+   */
+  formatCertificateHash(rawHash) {
+    if (!rawHash || typeof rawHash !== 'string') {
+      const error = new Error('Certificate hash must be a non-empty string.');
+      error.code = 'INVALID_CERTIFICATE_HASH';
+      throw error;
+    }
+
+    const cleanHash = rawHash.startsWith('0x') ? rawHash.slice(2) : rawHash;
+
+    if (!/^[0-9a-fA-F]{64}$/.test(cleanHash)) {
+      const error = new Error(
+        `Invalid certificate hash: Expected 64 hexadecimal characters (32 bytes SHA-256 digest), received length ${cleanHash.length}.`
+      );
+      error.code = 'INVALID_CERTIFICATE_HASH';
+      throw error;
+    }
+
+    return `0x${cleanHash.toLowerCase()}`;
+  },
+
+  /**
+   * Execute certificate issuance on-chain via MetaMask
+   * @param {string} certificateId Human-readable ID (e.g. CERT-2026-000001)
+   * @param {string} rawCertificateHash 64-character SHA-256 hex digest
+   * @returns {Promise<{ transactionHash: string, blockNumber: number, blockHash: string, from: string, to: string, status: string, confirmations: number }>}
+   */
+  async issueCertificate(certificateId, rawCertificateHash) {
+    if (!certificateId || typeof certificateId !== 'string' || !certificateId.trim()) {
+      const error = new Error('A valid, non-empty certificate ID is required.');
+      error.code = 'INVALID_CERTIFICATE_ID';
+      throw error;
+    }
+
+    const formattedHash = this.formatCertificateHash(rawCertificateHash);
+
+    // 1. Connect wallet & verify network
+    const { provider, signer, address } = await this.connectWallet();
+    await this.ensureCorrectNetwork(provider);
+
+    // 2. Initialize contract
+    const contract = this.getContract(signer);
+
+    try {
+      // 3. Send transaction
+      const tx = await contract.issueCertificate(certificateId.trim(), formattedHash);
+
+      // 4. Wait for 1 confirmation
+      const receipt = await tx.wait(1);
+
+      if (!receipt || receipt.status === 0) {
+        const error = new Error('Transaction execution was reverted on the blockchain.');
+        error.code = 'TRANSACTION_REVERTED';
+        throw error;
+      }
+
+      return {
+        transactionHash: receipt.hash || tx.hash,
+        blockNumber: Number(receipt.blockNumber),
+        blockHash: receipt.blockHash,
+        from: receipt.from || address,
+        to: receipt.to || CONTRACT_ADDRESS,
+        status: receipt.status === 1 ? 'CONFIRMED' : 'FAILED',
+        confirmations: typeof receipt.confirmations === 'function' ? await receipt.confirmations() : 1,
+      };
+    } catch (err) {
+      throw formatWeb3Error(err);
+    }
+  },
+
+  /**
+   * Read-back certificate record from smart contract (read-only)
+   * @param {string} certificateId
+   * @param {ethers.Provider} [customProvider]
+   */
+  async getCertificateRecord(certificateId, customProvider = null) {
+    try {
+      const provider =
+        customProvider ||
+        (this.isMetaMaskAvailable()
+          ? new ethers.BrowserProvider(window.ethereum)
+          : new ethers.JsonRpcProvider(HARDHAT_NETWORK_PARAMS.rpcUrls[0]));
+
+      const contract = this.getContract(provider);
+      const record = await contract.getCertificate(certificateId.trim());
+
+      return {
+        certificateId: record.id || record[0],
+        certificateHash: record.hash || record[1],
+        issuerWallet: record.issuer || record[2],
+        issuedAt: Number(record.issuedAt || record[3]),
+        revokedAt: Number(record.revokedAt || record[4]),
+        status: Number(record.status || record[5]), // 0: NOT_FOUND, 1: ISSUED, 2: REVOKED
+      };
+    } catch (err) {
+      throw formatWeb3Error(err);
+    }
+  },
+};

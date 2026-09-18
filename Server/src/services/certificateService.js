@@ -7,9 +7,11 @@ const {
   certificateRepository,
   certificateRequestRepository,
   studentProfileRepository,
+  blockchainTransactionRepository,
   auditLogRepository,
 } = require('../repositories');
 const certificatePdfService = require('./certificatePdfService');
+const blockchainService = require('./blockchainService');
 
 const certificateService = {
   /**
@@ -409,6 +411,172 @@ const certificateService = {
       cgpa: extractedCgpa || '—',
       message: 'Document cryptographic hash was not found in the official CertiChain registry.',
     };
+  },
+
+  /**
+   * Verify and record a confirmed on-chain certificate issuance transaction
+   * @param {object} user - Authenticated user context
+   * @param {string} certificateIdentifier - Certificate ID (CERT-YYYY-NNNNNN) or UUID
+   * @param {object} payload - { transactionHash }
+   * @param {string} [ipAddress] - Client IP address
+   */
+  async recordBlockchainTransaction(user, certificateIdentifier, payload = {}, ipAddress = null) {
+    // 1. Validate transaction hash
+    const { transactionHash, transaction_hash } = payload;
+    const txHash = transactionHash || transaction_hash;
+
+    if (!txHash || typeof txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(txHash.trim())) {
+      const error = new Error('A valid 66-character Ethereum transaction hash (0x...) is required.');
+      error.status = 400;
+      error.code = 'INVALID_TRANSACTION_HASH';
+      throw error;
+    }
+
+    const trimmedTxHash = txHash.trim();
+
+    // 2. Authorization check: Only Institution Admin or Platform Admin
+    if (user.role !== 'INSTITUTION_ADMIN' && user.role !== 'PLATFORM_ADMIN') {
+      const error = new Error('Only Institution Admins (Registrars) and Platform Admins can record blockchain transactions.');
+      error.status = 403;
+      error.code = 'FORBIDDEN_ROLE';
+      throw error;
+    }
+
+    // 3. Resolve certificate by ID or UUID
+    let certificate = await certificateRepository.findByCertificateId(certificateIdentifier);
+    if (!certificate) {
+      certificate = await certificateRepository.findById(certificateIdentifier);
+    }
+
+    if (!certificate) {
+      const error = new Error('Certificate not found.');
+      error.status = 404;
+      error.code = 'CERTIFICATE_NOT_FOUND';
+      throw error;
+    }
+
+    // 4. Institution scope check
+    if (user.role === 'INSTITUTION_ADMIN' && certificate.institution_id !== user.institutionId) {
+      const error = new Error('Access denied: Certificate does not belong to your institution.');
+      error.status = 403;
+      error.code = 'FORBIDDEN_INSTITUTION_ACCESS';
+      throw error;
+    }
+
+    // 5. Check if transaction hash already recorded (idempotency / conflict check)
+    const existingTx = await blockchainTransactionRepository.findByTransactionHash(trimmedTxHash);
+    if (existingTx) {
+      if (existingTx.certificate_id !== certificate.id) {
+        const error = new Error('Transaction hash is already associated with a different certificate.');
+        error.status = 409;
+        error.code = 'TRANSACTION_ALREADY_EXISTS';
+        throw error;
+      }
+
+      if (existingTx.status === 'CONFIRMED' && certificate.status === 'ISSUED') {
+        return {
+          certificate,
+          transaction: existingTx,
+          message: 'Certificate transaction already verified and recorded.',
+        };
+      }
+    }
+
+    // 6. Eligibility check: certificate must be APPROVED before blockchain issuance
+    if (certificate.status !== 'APPROVED') {
+      const error = new Error(
+        `Cannot record blockchain transaction for certificate with status '${certificate.status}'. Expected 'APPROVED'.`
+      );
+      error.status = 400;
+      error.code = 'INVALID_CERTIFICATE_STATUS';
+      throw error;
+    }
+
+    // 7. Blockchain verification via blockchainService
+    const verification = await blockchainService.verifyCertificateIssuance({
+      transactionHash: trimmedTxHash,
+      certificateId: certificate.certificate_id,
+      expectedCertificateHash: certificate.certificate_hash,
+      allowedIssuerWallet: certificate.institution_wallet,
+    });
+
+    // 8. Database transaction for atomic consistency
+    const client = await db.getClient();
+    try {
+      await client.query('BEGIN');
+
+      // Create blockchain_transactions record
+      const recordedTx = await blockchainTransactionRepository.create(
+        {
+          certificate_id: certificate.id,
+          tx_type: 'ISSUE',
+          transaction_hash: verification.transaction.transactionHash,
+          wallet_address: verification.transaction.from || verification.onChainRecord.issuerWallet,
+          block_number: verification.transaction.blockNumber,
+          confirmations: verification.transaction.confirmations || 1,
+          status: 'CONFIRMED',
+          error_message: null,
+        },
+        client
+      );
+
+      // Update certificate status to ISSUED
+      const updatedCertificate = await certificateRepository.updateStatus(
+        certificate.certificate_id,
+        {
+          status: 'ISSUED',
+          issued_at: certificate.issued_at || new Date(),
+        },
+        client
+      );
+
+      // Update linked certificate request status to ISSUED
+      if (certificate.request_id) {
+        await certificateRequestRepository.updateStatus(
+          certificate.request_id,
+          {
+            status: 'ISSUED',
+          },
+          client
+        );
+      }
+
+      // Record audit event
+      await auditLogRepository.create(
+        {
+          actor_user_id: user.id,
+          institution_id: certificate.institution_id,
+          action: 'CERTIFICATE_ISSUED_ON_BLOCKCHAIN',
+          entity_type: 'CERTIFICATE',
+          entity_id: certificate.id,
+          metadata: {
+            certificate_id: certificate.certificate_id,
+            request_id: certificate.request_id,
+            transaction_hash: verification.transaction.transactionHash,
+            block_number: verification.transaction.blockNumber,
+            block_hash: verification.transaction.blockHash,
+            issuer_wallet: verification.onChainRecord.issuerWallet,
+            signer_address: verification.transaction.from,
+            confirmations: verification.transaction.confirmations,
+          },
+          ip_address: ipAddress,
+        },
+        client
+      );
+
+      await client.query('COMMIT');
+
+      return {
+        certificate: updatedCertificate || certificate,
+        transaction: recordedTx,
+        blockchainVerification: verification,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   },
 };
 

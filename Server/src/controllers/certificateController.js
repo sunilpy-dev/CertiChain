@@ -102,6 +102,32 @@ const certificateController = {
       next(err);
     }
   },
+
+  /**
+   * POST /api/certificates/:certificateId/record-blockchain-tx
+   * Record verified on-chain issuance transaction
+   */
+  async recordBlockchainTransaction(req, res, next) {
+    try {
+      const { certificateId } = req.params;
+      const { transaction_hash, transactionHash } = req.body;
+      const txHash = transactionHash || transaction_hash;
+
+      const result = await certificateService.recordBlockchainTransaction(
+        req.user,
+        certificateId,
+        { transactionHash: txHash },
+        req.ip
+      );
+
+      return res.status(200).json({
+        message: 'Blockchain transaction verified and recorded successfully.',
+        ...result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
 };
 
 module.exports = certificateController;
