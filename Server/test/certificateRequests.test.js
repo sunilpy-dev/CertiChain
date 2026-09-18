@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const app = require('../src/app');
 const config = require('../src/config/env');
 const db = require('../src/config/db');
@@ -11,9 +12,11 @@ let baseUrl;
 
 // Seeded user tokens
 let studentToken;
+let student2Token;
 let deptOfficerToken;
 let registrarToken;
 let platformAdminToken;
+let testRollNumber;
 
 test.before(async () => {
   server = http.createServer(app);
@@ -21,8 +24,42 @@ test.before(async () => {
   const port = server.address().port;
   baseUrl = `http://localhost:${port}`;
 
+  const uniqueSuffix = Date.now().toString().slice(-6);
+  const testStudentId = crypto.randomUUID();
+  const testStudent2Id = crypto.randomUUID();
+  const testProfileId = crypto.randomUUID();
+  const testProfile2Id = crypto.randomUUID();
+  testRollNumber = `2022-CSE-${uniqueSuffix}`;
+  const testRollNumber2 = `2022-CSE-${(parseInt(uniqueSuffix) + 1).toString()}`;
+
+  await db.query(`
+    INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
+    VALUES ($1, 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Aarav Kumar', $2, '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+  `, [testStudentId, `aarav.${uniqueSuffix}@student.nit.local`]);
+
+  await db.query(`
+    INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
+    VALUES ($1, $2, 'a0000000-0000-0000-0000-000000000001', $3, 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 8.65, 'Distinction')
+  `, [testProfileId, testStudentId, testRollNumber]);
+
+  await db.query(`
+    INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
+    VALUES ($1, 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Priya Patel', $2, '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+  `, [testStudent2Id, `priya.${uniqueSuffix}@student.nit.local`]);
+
+  await db.query(`
+    INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
+    VALUES ($1, $2, 'a0000000-0000-0000-0000-000000000001', $3, 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 9.10, 'Distinction')
+  `, [testProfile2Id, testStudent2Id, testRollNumber2]);
+
   studentToken = jwt.sign(
-    { id: 'f0000000-0000-0000-0000-000000000004', email: 'aarav.kumar@student.nit.local', role: 'STUDENT' },
+    { id: testStudentId, email: `aarav.${uniqueSuffix}@student.nit.local`, role: 'STUDENT', institutionId: 'a0000000-0000-0000-0000-000000000001', departmentId: 'd0000000-0000-0000-0000-000000000001' },
+    config.jwt.secret,
+    { expiresIn: '1h' }
+  );
+
+  student2Token = jwt.sign(
+    { id: testStudent2Id, email: `priya.${uniqueSuffix}@student.nit.local`, role: 'STUDENT', institutionId: 'a0000000-0000-0000-0000-000000000001', departmentId: 'd0000000-0000-0000-0000-000000000001' },
     config.jwt.secret,
     { expiresIn: '1h' }
   );
@@ -62,7 +99,7 @@ test('Certificate Request Workflow Test Suite', async (t) => {
       assert.strictEqual(res.status, 200);
       const data = await res.json();
       assert.ok(data.profile);
-      assert.strictEqual(data.profile.rollNumber, '2022-CSE-042');
+      assert.strictEqual(data.profile.rollNumber, testRollNumber);
       assert.strictEqual(data.profile.course, 'Bachelor of Engineering in Computer Engineering');
       assert.strictEqual(data.profile.departmentName, 'Computer Engineering');
     });
@@ -109,7 +146,7 @@ test('Certificate Request Workflow Test Suite', async (t) => {
       testRequestId = data.request.id;
     });
 
-    await st.test('Student creates a second request for rejection test', async () => {
+    await st.test('Student is blocked from creating duplicate request while active request exists (409 Conflict)', async () => {
       const res = await fetch(`${baseUrl}/api/certificate-requests`, {
         method: 'POST',
         headers: {
@@ -117,7 +154,24 @@ test('Certificate Request Workflow Test Suite', async (t) => {
           Authorization: `Bearer ${studentToken}`,
         },
         body: JSON.stringify({
-          request_reason: 'Duplicate request intended for rejection testing',
+          request_reason: 'Duplicate request attempt while pending',
+        }),
+      });
+
+      assert.strictEqual(res.status, 409);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'ACTIVE_REQUEST_EXISTS');
+    });
+
+    await st.test('Second student creates request for rejection testing', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${student2Token}`,
+        },
+        body: JSON.stringify({
+          request_reason: 'Request intended for rejection testing',
         }),
       });
 
@@ -168,7 +222,7 @@ test('Certificate Request Workflow Test Suite', async (t) => {
       const data = await res.json();
       assert.strictEqual(data.request.id, testRequestId);
       assert.strictEqual(data.request.student_name, 'Aarav Kumar');
-      assert.strictEqual(data.request.roll_number, '2022-CSE-042');
+      assert.strictEqual(data.request.roll_number, testRollNumber);
     });
   });
 
@@ -278,6 +332,24 @@ test('Certificate Request Workflow Test Suite', async (t) => {
         headers: { Authorization: `Bearer ${registrarToken}` },
       });
       assert.strictEqual(approveRes.status, 400);
+    });
+
+    await st.test('Student can submit a new certificate request after prior request is rejected', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${student2Token}`,
+        },
+        body: JSON.stringify({
+          request_reason: 'Resubmitting certificate request with updated credits',
+        }),
+      });
+
+      assert.strictEqual(res.status, 201);
+      const data = await res.json();
+      assert.ok(data.request);
+      assert.strictEqual(data.request.status, 'PENDING_VERIFICATION');
     });
   });
 

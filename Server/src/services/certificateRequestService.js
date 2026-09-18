@@ -24,6 +24,26 @@ const certificateRequestService = {
       throw error;
     }
 
+    // Enforce single active request constraint: block if request is in active lifecycle
+    const existingRequests = await certificateRequestRepository.findByStudentId(studentProfile.id);
+    const activeRequest = existingRequests.find((r) =>
+      ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED', 'PENDING_APPROVAL', 'APPROVED', 'ISSUING', 'ISSUED'].includes(r.status)
+    );
+
+    if (activeRequest) {
+      const error = new Error(
+        `An active certificate request already exists (Status: ${activeRequest.status}). You cannot submit a new request until the current request is resolved.`
+      );
+      error.status = 409;
+      error.code = 'ACTIVE_REQUEST_EXISTS';
+      error.activeRequest = {
+        id: activeRequest.id,
+        status: activeRequest.status,
+        created_at: activeRequest.created_at,
+      };
+      throw error;
+    }
+
     const newRequest = await certificateRequestRepository.create({
       student_id: studentProfile.id,
       department_id: studentProfile.department_id,

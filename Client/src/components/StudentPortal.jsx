@@ -27,6 +27,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   const [profile, setProfile] = useState(null);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [submitting, setSubmitting] = useState(false);
   const [requestReason, setRequestReason] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -101,7 +102,17 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
     );
   }
 
+  const activeRequest = requests.find((r) =>
+    ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED', 'PENDING_APPROVAL', 'APPROVED', 'ISSUING', 'ISSUED'].includes(r.status)
+  );
+  const hasActiveRequest = Boolean(activeRequest);
   const latestRequest = requests.length > 0 ? requests[0] : null;
+  const isLatestRejected = latestRequest?.status === 'REJECTED' && !hasActiveRequest;
+
+  const filteredRequests = requests.filter((req) => {
+    if (statusFilter === 'ALL') return true;
+    return req.status === statusFilter;
+  });
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -139,11 +150,17 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 <RefreshCw className="w-4 h-4" />
               </button>
               <button
-                onClick={() => setShowModal(true)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded transition-colors shadow-xs cursor-pointer"
+                onClick={() => !hasActiveRequest && setShowModal(true)}
+                disabled={hasActiveRequest}
+                title={hasActiveRequest ? 'You already have an active certificate request in progress' : 'Submit a new certificate request'}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
+                  hasActiveRequest
+                    ? 'bg-slate-400 cursor-not-allowed opacity-75'
+                    : 'bg-[#0B192C] hover:bg-[#1E3E62] cursor-pointer'
+                }`}
               >
                 <Send className="w-4 h-4" />
-                <span>Request Certificate</span>
+                <span>{hasActiveRequest ? 'Request In Progress' : 'Request Certificate'}</span>
               </button>
             </div>
           </div>
@@ -165,20 +182,20 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
             </div>
           )}
 
-          {/* Active Request Status Quick Notification Banner (Clean Single Line) */}
-          {latestRequest && (
-            <div className="bg-slate-50 border border-slate-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          {/* Active Request Status Banner */}
+          {hasActiveRequest && activeRequest && (
+            <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-blue-100 text-blue-900 rounded shrink-0">
                   <FileText className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                  <div className="text-xs font-bold text-slate-800 flex flex-wrap items-center gap-2">
                     <span>Degree Certificate Request Active</span>
-                    <StatusBadge status={latestRequest.status} />
+                    <StatusBadge status={activeRequest.status} />
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Submitted on {new Date(latestRequest.created_at).toLocaleDateString()} • In institutional verification pipeline
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Submitted on {new Date(activeRequest.created_at).toLocaleDateString()} • Multi-stage institutional verification in progress.
                   </div>
                 </div>
               </div>
@@ -189,6 +206,35 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               >
                 <span>View Request Lifecycle</span>
                 <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Previous Rejection Banner (Allows Resubmission) */}
+          {isLatestRejected && (
+            <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-amber-100 text-amber-900 rounded shrink-0">
+                  <AlertCircle className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-amber-900 flex items-center gap-2">
+                    <span>Previous Request Rejected</span>
+                    <StatusBadge status="REJECTED" />
+                  </div>
+                  <div className="text-[11px] text-amber-800 mt-0.5">
+                    {latestRequest.rejection_reason ? `Feedback: "${latestRequest.rejection_reason}" — ` : ''}
+                    You may submit a new degree certificate request.
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setShowModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Submit New Request</span>
               </button>
             </div>
           )}
@@ -343,11 +389,17 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 <RefreshCw className="w-4 h-4" />
               </button>
               <button
-                onClick={() => setShowModal(true)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded transition-colors shadow-xs cursor-pointer"
+                onClick={() => !hasActiveRequest && setShowModal(true)}
+                disabled={hasActiveRequest}
+                title={hasActiveRequest ? 'An active certificate request is currently in progress' : 'Submit a new certificate request'}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
+                  hasActiveRequest
+                    ? 'bg-slate-400 cursor-not-allowed opacity-75'
+                    : 'bg-[#0B192C] hover:bg-[#1E3E62] cursor-pointer'
+                }`}
               >
                 <Plus className="w-4 h-4" />
-                <span>New Request</span>
+                <span>{hasActiveRequest ? 'Request In Progress' : 'New Request'}</span>
               </button>
             </div>
           </div>
@@ -369,6 +421,106 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
             </div>
           )}
 
+          {/* Active Request Notice Banner */}
+          {hasActiveRequest && activeRequest && (
+            <div className="bg-blue-50/80 border border-blue-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-blue-100 text-blue-900 rounded shrink-0">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-800 flex flex-wrap items-center gap-2">
+                    <span>Active Certificate Request in Progress</span>
+                    <StatusBadge status={activeRequest.status} />
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Your certificate request is currently undergoing institutional review. You cannot submit another request until this is resolved.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Previous Rejection Banner */}
+          {isLatestRejected && (
+            <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-amber-100 text-amber-900 rounded shrink-0">
+                  <AlertCircle className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-amber-900 flex items-center gap-2">
+                    <span>Previous Request Rejected</span>
+                    <StatusBadge status="REJECTED" />
+                  </div>
+                  <div className="text-[11px] text-amber-800 mt-0.5">
+                    {latestRequest.rejection_reason ? `Evaluation Note: "${latestRequest.rejection_reason}" — ` : ''}
+                    You may submit a new degree certificate request addressing these requirements.
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setShowModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Submit New Request</span>
+              </button>
+            </div>
+          )}
+
+          {/* Responsive Status Filter Bar */}
+          <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
+            {/* Desktop Filter Pills */}
+            <div className="hidden sm:flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+              {[
+                { id: 'ALL', label: 'All Requests' },
+                { id: 'PENDING_VERIFICATION', label: 'Pending Dept' },
+                { id: 'DEPARTMENT_VERIFIED', label: 'Verified' },
+                { id: 'APPROVED', label: 'Approved' },
+                { id: 'ISSUED', label: 'Issued' },
+                { id: 'REJECTED', label: 'Rejected' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    statusFilter === tab.id
+                      ? 'bg-[#0B192C] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Mobile Filter Select Dropdown */}
+            <div className="sm:hidden w-full">
+              <label htmlFor="student-status-filter" className="sr-only">
+                Filter by Status
+              </label>
+              <select
+                id="student-status-filter"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold rounded border border-slate-300 bg-slate-50 text-slate-800 focus:border-[#0B192C] outline-none"
+              >
+                <option value="ALL">All Requests ({requests.length})</option>
+                <option value="PENDING_VERIFICATION">Pending Dept Review</option>
+                <option value="DEPARTMENT_VERIFIED">Department Verified</option>
+                <option value="APPROVED">Registrar Approved</option>
+                <option value="ISSUED">Issued</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+            </div>
+
+            <div className="text-xs font-bold text-slate-500 self-end sm:self-auto shrink-0">
+              Showing {filteredRequests.length} of {requests.length}
+            </div>
+          </div>
+
           {/* Submitted Requests List & Tracking Cards */}
           <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
             <div className="p-4 sm:p-6 border-b border-slate-200 flex items-center justify-between">
@@ -381,28 +533,32 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 </p>
               </div>
               <span className="text-xs font-bold px-2.5 py-1 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                {requests.length} {requests.length === 1 ? 'Record' : 'Records'}
+                {filteredRequests.length} {filteredRequests.length === 1 ? 'Record' : 'Records'}
               </span>
             </div>
 
-            {requests.length === 0 ? (
+            {filteredRequests.length === 0 ? (
               <div className="p-10 sm:p-14 text-center text-slate-500">
                 <FileText className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-                <h3 className="text-sm font-bold text-slate-700">No Certificate Requests Active</h3>
+                <h3 className="text-sm font-bold text-slate-700">No Matching Certificate Requests</h3>
                 <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                  Submit your degree certificate request to initiate official institutional verification.
+                  {statusFilter !== 'ALL'
+                    ? `No requests found with status "${statusFilter}".`
+                    : 'Submit your degree certificate request to initiate official institutional verification.'}
                 </p>
-                <button
-                  onClick={() => setShowModal(true)}
-                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  Request Degree Certificate
-                </button>
+                {!hasActiveRequest && (
+                  <button
+                    onClick={() => setShowModal(true)}
+                    className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Request Degree Certificate
+                  </button>
+                )}
               </div>
             ) : (
               <div className="divide-y divide-slate-200">
-                {requests.map((req) => (
+                {filteredRequests.map((req) => (
                   <div key={req.id} className="p-4 sm:p-6 space-y-4">
                     {/* Header Row */}
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

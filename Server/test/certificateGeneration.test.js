@@ -17,10 +17,12 @@ let baseUrl;
 // Seeded users and tokens
 let studentToken;
 let student2Token;
+let student3Token;
 let deptOfficerToken;
 let registrarToken;
 let platformAdminToken;
 let otherInstAdminToken;
+let testRollNumber1;
 
 test.before(async () => {
   server = http.createServer(app);
@@ -41,23 +43,50 @@ test.before(async () => {
     ON CONFLICT (email) DO NOTHING;
   `);
 
+  const uniqueSuffix = Date.now().toString().slice(-6);
+  const testStudentId1 = crypto.randomUUID();
+  const testStudentId2 = crypto.randomUUID();
+  const testStudentId3 = crypto.randomUUID();
+  const testProfileId1 = crypto.randomUUID();
+  const testProfileId2 = crypto.randomUUID();
+  const testProfileId3 = crypto.randomUUID();
+  testRollNumber1 = `2022-CSE-G1-${uniqueSuffix}`;
+
   await db.query(`
     INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
-    VALUES ('f0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Priya Patel', 'priya.patel@student.nit.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
-    ON CONFLICT (email) DO NOTHING;
-  `);
+    VALUES ($1, 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Aarav Kumar', $2, '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+  `, [testStudentId1, `aarav.gen.${uniqueSuffix}@student.nit.local`]);
 
   await db.query(`
     INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
-    VALUES ('e0000000-0000-0000-0000-000000000002', 'f0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000001', '2022-CSE-099', 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 9.10, 'Distinction')
-    ON CONFLICT (institution_id, roll_number) DO NOTHING;
-  `);
+    VALUES ($1, $2, 'a0000000-0000-0000-0000-000000000001', $3, 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 8.65, 'Distinction')
+  `, [testProfileId1, testStudentId1, `2022-CSE-G1-${uniqueSuffix}`]);
+
+  await db.query(`
+    INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
+    VALUES ($1, 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Priya Patel', $2, '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+  `, [testStudentId2, `priya.gen.${uniqueSuffix}@student.nit.local`]);
+
+  await db.query(`
+    INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
+    VALUES ($1, $2, 'a0000000-0000-0000-0000-000000000001', $3, 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 9.10, 'Distinction')
+  `, [testProfileId2, testStudentId2, `2022-CSE-G2-${uniqueSuffix}`]);
+
+  await db.query(`
+    INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
+    VALUES ($1, 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Rahul Sharma', $2, '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+  `, [testStudentId3, `rahul.gen.${uniqueSuffix}@student.nit.local`]);
+
+  await db.query(`
+    INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
+    VALUES ($1, $2, 'a0000000-0000-0000-0000-000000000001', $3, 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 8.20, 'First Class')
+  `, [testProfileId3, testStudentId3, `2022-CSE-G3-${uniqueSuffix}`]);
 
   // Seeded Student 1 (Aarav Kumar - NIT)
   studentToken = jwt.sign(
     {
-      id: 'f0000000-0000-0000-0000-000000000004',
-      email: 'aarav.kumar@student.nit.local',
+      id: testStudentId1,
+      email: `aarav.gen.${uniqueSuffix}@student.nit.local`,
       role: 'STUDENT',
       institutionId: 'a0000000-0000-0000-0000-000000000001',
       departmentId: 'd0000000-0000-0000-0000-000000000001',
@@ -69,8 +98,21 @@ test.before(async () => {
   // Seeded Student 2 (Priya Patel - NIT)
   student2Token = jwt.sign(
     {
-      id: 'f0000000-0000-0000-0000-000000000005',
-      email: 'priya.patel@student.nit.local',
+      id: testStudentId2,
+      email: `priya.gen.${uniqueSuffix}@student.nit.local`,
+      role: 'STUDENT',
+      institutionId: 'a0000000-0000-0000-0000-000000000001',
+      departmentId: 'd0000000-0000-0000-0000-000000000001',
+    },
+    config.jwt.secret,
+    { expiresIn: '2h' }
+  );
+
+  // Seeded Student 3 (Rahul Sharma - NIT)
+  student3Token = jwt.sign(
+    {
+      id: testStudentId3,
+      email: `rahul.gen.${uniqueSuffix}@student.nit.local`,
       role: 'STUDENT',
       institutionId: 'a0000000-0000-0000-0000-000000000001',
       departmentId: 'd0000000-0000-0000-0000-000000000001',
@@ -177,11 +219,12 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${studentToken}`,
+        Authorization: `Bearer ${student2Token}`,
       },
       body: JSON.stringify({ request_reason: 'Pending request test' }),
     });
     const data2 = await res2.json();
+    assert.strictEqual(res2.status, 201);
     pendingRequestId = data2.request.id;
 
     // 3. Create a request that gets REJECTED
@@ -189,11 +232,12 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${studentToken}`,
+        Authorization: `Bearer ${student3Token}`,
       },
       body: JSON.stringify({ request_reason: 'Rejection test' }),
     });
     const data3 = await res3.json();
+    assert.strictEqual(res3.status, 201);
     rejectedRequestId = data3.request.id;
 
     await fetch(`${baseUrl}/api/certificate-requests/${rejectedRequestId}/reject`, {
@@ -295,7 +339,7 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
 
     await st.test('All authoritative student snapshots are correctly frozen in DB', async () => {
       assert.strictEqual(data.certificate.student_name_snapshot, 'Aarav Kumar');
-      assert.strictEqual(data.certificate.roll_number_snapshot, '2022-CSE-042');
+      assert.strictEqual(data.certificate.roll_number_snapshot, testRollNumber1);
       assert.strictEqual(data.certificate.course_snapshot, 'Bachelor of Engineering in Computer Engineering');
       assert.strictEqual(data.certificate.department_snapshot, 'Computer Engineering');
       assert.strictEqual(data.certificate.graduation_year_snapshot, 2026);

@@ -196,8 +196,9 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
+      <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+        {/* Desktop Filter Pills */}
+        <div className="hidden md:flex items-center gap-1.5 w-auto overflow-x-auto pb-1 md:pb-0">
           {[
             { id: 'ALL', label: 'All Candidates' },
             { id: 'PENDING_VERIFICATION', label: `Pending Review (${pendingCount})` },
@@ -217,6 +218,25 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
               {tab.label}
             </button>
           ))}
+        </div>
+
+        {/* Mobile Filter Dropdown */}
+        <div className="md:hidden w-full">
+          <label htmlFor="dept-status-filter" className="sr-only">
+            Filter Candidate Status
+          </label>
+          <select
+            id="dept-status-filter"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="w-full px-3 py-2 text-xs font-semibold rounded border border-slate-300 bg-slate-50 text-slate-800 focus:border-[#0B192C] outline-none"
+          >
+            <option value="ALL">All Candidates ({requests.length})</option>
+            <option value="PENDING_VERIFICATION">Pending Review ({pendingCount})</option>
+            <option value="DEPARTMENT_VERIFIED">Department Verified ({verifiedCount})</option>
+            <option value="APPROVED">Approved</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
         </div>
 
         <div className="relative w-full md:w-72">
