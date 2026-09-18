@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { web3Service, formatWeb3Error } from '../services/web3Service';
 import { StatusBadge } from './StatusBadge';
 import {
   ShieldCheck,
@@ -19,6 +20,7 @@ import {
   Plus,
   UserPlus,
   Users,
+  Link2,
 } from 'lucide-react';
 
 export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
@@ -33,6 +35,8 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const [rejectingRequest, setRejectingRequest] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const [issuingRequestId, setIssuingRequestId] = useState(null);
+  const [unrecordedTxs, setUnrecordedTxs] = useState({});
   const [feedback, setFeedback] = useState(null);
 
   // Student Provisioning Modal State
@@ -126,6 +130,92 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       await api.downloadCertificatePdf(certId, `Certificate-${rollNumber || certId}.pdf`);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
+    }
+  };
+
+  const handleRegisterBlockchain = async (request) => {
+    if (!request || actionLoading) return;
+    const certLookupId = request.certificate_id || request.issued_certificate_id;
+    if (!certLookupId) {
+      setFeedback({
+        type: 'error',
+        message: 'Certificate must be generated before it can be registered on the blockchain.',
+      });
+      return;
+    }
+
+    setActionLoading(true);
+    setIssuingRequestId(request.id);
+    setFeedback(null);
+
+    let txHashToRecord = unrecordedTxs[request.id]?.transactionHash;
+    let actualCertId = unrecordedTxs[request.id]?.certificateId;
+
+    try {
+      // 1. If no unrecorded confirmed transaction hash exists from prior attempt, execute on-chain
+      if (!txHashToRecord) {
+        const certRes = await api.getCertificateById(certLookupId);
+        const cert = certRes?.certificate;
+        if (!cert || !cert.certificate_id || !cert.certificate_hash) {
+          throw new Error('Authoritative certificate record or cryptographic hash not found.');
+        }
+
+        actualCertId = cert.certificate_id;
+
+        // Execute on-chain issuance via MetaMask
+        const txResult = await web3Service.issueCertificate(
+          cert.certificate_id,
+          cert.certificate_hash
+        );
+
+        txHashToRecord = txResult.transactionHash;
+
+        // Retain unrecorded transaction in local memory to allow safe retry if backend sync fails
+        setUnrecordedTxs((prev) => ({
+          ...prev,
+          [request.id]: {
+            transactionHash: txResult.transactionHash,
+            certificateId: cert.certificate_id,
+            blockNumber: txResult.blockNumber,
+          },
+        }));
+      }
+
+      // 2. Record & verify transaction with backend
+      await api.recordBlockchainTransaction(actualCertId || certLookupId, {
+        transactionHash: txHashToRecord,
+      });
+
+      // Clear unrecorded transaction on success
+      setUnrecordedTxs((prev) => {
+        const next = { ...prev };
+        delete next[request.id];
+        return next;
+      });
+
+      setFeedback({
+        type: 'success',
+        message: `Certificate (${actualCertId || certLookupId}) successfully issued and recorded on the blockchain! (Tx: ${txHashToRecord.slice(0, 10)}...)`,
+      });
+
+      setSelectedRequest(null);
+      await fetchData();
+    } catch (err) {
+      if (txHashToRecord) {
+        setFeedback({
+          type: 'error',
+          message: `Blockchain transaction confirmed on-chain (Tx: ${txHashToRecord.slice(0, 10)}...), but backend recording failed: ${err.message}. Click "Sync Blockchain State" to retry without creating another transaction.`,
+        });
+      } else {
+        const formatted = formatWeb3Error(err);
+        setFeedback({
+          type: 'error',
+          message: formatted.message || 'Blockchain transaction failed.',
+        });
+      }
+    } finally {
+      setActionLoading(false);
+      setIssuingRequestId(null);
     }
   };
 
@@ -686,14 +776,29 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                   View Details
                                 </button>
                                 {req.certificate_id || req.issued_certificate_id ? (
-                                  <button
-                                    onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
-                                    title="Download Generated Certificate PDF"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>Download PDF</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                      title="Download Generated Certificate PDF"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>Download PDF</span>
+                                    </button>
+                                    <button
+                                      onClick={() => handleRegisterBlockchain(req)}
+                                      disabled={actionLoading}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded font-bold text-xs text-white bg-purple-700 hover:bg-purple-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                      title={unrecordedTxs[req.id] ? "Sync Confirmed Transaction with Backend" : "Register Certificate on Blockchain"}
+                                    >
+                                      {issuingRequestId === req.id ? (
+                                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <Link2 className="w-3.5 h-3.5 text-purple-200" />
+                                      )}
+                                      <span>{issuingRequestId === req.id ? (unrecordedTxs[req.id] ? 'Syncing...' : 'Registering...') : (unrecordedTxs[req.id] ? 'Sync Blockchain State' : 'Register on Blockchain')}</span>
+                                    </button>
+                                  </>
                                 ) : (
                                   <button
                                     onClick={() => handleGenerateCertificate(req.id)}
@@ -705,6 +810,25 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                     <span>Generate PDF</span>
                                   </button>
                                 )}
+                              </div>
+                            ) : req.status === 'ISSUED' ? (
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  onClick={() => setSelectedRequest(req)}
+                                  className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                >
+                                  View Details
+                                </button>
+                                {req.certificate_id || req.issued_certificate_id ? (
+                                  <button
+                                    onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                    title="Download Generated Certificate PDF"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Download PDF</span>
+                                  </button>
+                                ) : null}
                               </div>
                             ) : (
                               <button
@@ -797,14 +921,29 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                               View Details
                             </button>
                             {req.certificate_id || req.issued_certificate_id ? (
-                              <button
-                                onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
-                                title="Download PDF"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>Download PDF</span>
-                              </button>
+                              <>
+                                <button
+                                  onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                  title="Download PDF"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>Download PDF</span>
+                                </button>
+                                <button
+                                  onClick={() => handleRegisterBlockchain(req)}
+                                  disabled={actionLoading}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-purple-700 hover:bg-purple-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                  title={unrecordedTxs[req.id] ? "Sync Confirmed Transaction with Backend" : "Register Certificate on Blockchain"}
+                                >
+                                  {issuingRequestId === req.id ? (
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Link2 className="w-3.5 h-3.5 text-purple-200" />
+                                  )}
+                                  <span>{issuingRequestId === req.id ? (unrecordedTxs[req.id] ? 'Syncing...' : 'Registering...') : (unrecordedTxs[req.id] ? 'Sync Blockchain State' : 'Register on Blockchain')}</span>
+                                </button>
+                              </>
                             ) : (
                               <button
                                 onClick={() => handleGenerateCertificate(req.id)}
@@ -816,6 +955,25 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                 <span>Generate PDF</span>
                               </button>
                             )}
+                          </div>
+                        ) : req.status === 'ISSUED' ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              onClick={() => setSelectedRequest(req)}
+                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                            >
+                              View Details
+                            </button>
+                            {req.certificate_id || req.issued_certificate_id ? (
+                              <button
+                                onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                title="Download PDF"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Download PDF</span>
+                              </button>
+                            ) : null}
                           </div>
                         ) : (
                           <button
@@ -1169,15 +1327,30 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                   </button>
                 </div>
               ) : selectedRequest.status === 'APPROVED' ? (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {selectedRequest.certificate_id || selectedRequest.issued_certificate_id ? (
-                    <button
-                      onClick={() => handleDownloadCertificate(selectedRequest.certificate_id || selectedRequest.issued_certificate_id, selectedRequest.roll_number)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded shadow-xs cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download Certificate PDF</span>
-                    </button>
+                    <>
+                      <button
+                        onClick={() => handleDownloadCertificate(selectedRequest.certificate_id || selectedRequest.issued_certificate_id, selectedRequest.roll_number)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded shadow-xs cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download PDF</span>
+                      </button>
+                      <button
+                        onClick={() => handleRegisterBlockchain(selectedRequest)}
+                        disabled={actionLoading}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-purple-700 hover:bg-purple-800 rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                        title={unrecordedTxs[selectedRequest.id] ? "Sync Confirmed Transaction with Backend" : "Register Certificate on Blockchain"}
+                      >
+                        {issuingRequestId === selectedRequest.id ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Link2 className="w-3.5 h-3.5 text-purple-200" />
+                        )}
+                        <span>{issuingRequestId === selectedRequest.id ? (unrecordedTxs[selectedRequest.id] ? 'Syncing...' : 'Registering...') : (unrecordedTxs[selectedRequest.id] ? 'Sync Blockchain State' : 'Register on Blockchain')}</span>
+                      </button>
+                    </>
                   ) : (
                     <button
                       onClick={() => handleGenerateCertificate(selectedRequest.id)}
@@ -1188,6 +1361,18 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                       <span>Generate Certificate PDF</span>
                     </button>
                   )}
+                </div>
+              ) : selectedRequest.status === 'ISSUED' ? (
+                <div className="flex flex-wrap gap-2">
+                  {selectedRequest.certificate_id || selectedRequest.issued_certificate_id ? (
+                    <button
+                      onClick={() => handleDownloadCertificate(selectedRequest.certificate_id || selectedRequest.issued_certificate_id, selectedRequest.roll_number)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded shadow-xs cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Certificate PDF</span>
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <div />

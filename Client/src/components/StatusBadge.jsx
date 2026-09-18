@@ -29,9 +29,17 @@ export const StatusBadge = ({ status }) => {
 
     case 'APPROVED':
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold uppercase tracking-wider bg-purple-50 text-purple-800 border border-purple-200">
+          <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
           Approved for Issuance
+        </span>
+      );
+
+    case 'ISSUED':
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-300">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+          Blockchain Registered
         </span>
       );
 
