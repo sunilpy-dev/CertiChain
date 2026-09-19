@@ -788,3 +788,94 @@ test('getCertificateById Blockchain Transparency Suite (Phase 7 Step 5)', async 
     assert.strictEqual(body.certificate.blockchain.blockNumber, 142);
   });
 });
+
+test('certificateService.getCertificatePdfStream Blockchain Gating Suite', async (t) => {
+  const studentUser = { id: USER_STUDENT, role: 'STUDENT', institutionId: INST_ID_1 };
+  const registrarUser = { id: USER_REGISTRAR, role: 'INSTITUTION_ADMIN', institutionId: INST_ID_1 };
+
+  const testGatedCertId = `CERT-GATE-${Date.now()}`;
+  let certApproved;
+  let certIssued;
+
+  t.before(async () => {
+    const studentProfileRes = await db.query(
+      `SELECT id FROM student_profiles WHERE user_id = $1;`,
+      [USER_STUDENT]
+    );
+    const studentId = studentProfileRes.rows[0].id;
+
+    certApproved = await certificateRepository.create({
+      certificate_id: `${testGatedCertId}-APP`,
+      institution_id: INST_ID_1,
+      student_id: studentId,
+      certificate_type: 'BE_DEGREE',
+      student_name_snapshot: 'Gated Test Student',
+      roll_number_snapshot: '2022-GATE-001',
+      course_snapshot: 'B.Tech',
+      department_snapshot: 'CSE',
+      issuing_authority: 'Registrar',
+      status: 'APPROVED',
+      certificate_hash: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+    });
+
+    certIssued = await certificateRepository.create({
+      certificate_id: `${testGatedCertId}-ISS`,
+      institution_id: INST_ID_1,
+      student_id: studentId,
+      certificate_type: 'BE_DEGREE',
+      student_name_snapshot: 'Gated Test Student',
+      roll_number_snapshot: '2022-GATE-001',
+      course_snapshot: 'B.Tech',
+      department_snapshot: 'CSE',
+      issuing_authority: 'Registrar',
+      status: 'ISSUED',
+      certificate_hash: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+      issued_at: new Date(),
+    });
+  });
+
+  t.after(async () => {
+    if (certApproved) await db.query(`DELETE FROM certificates WHERE id = $1;`, [certApproved.id]);
+    if (certIssued) await db.query(`DELETE FROM certificates WHERE id = $1;`, [certIssued.id]);
+  });
+
+  await t.test('1. Student cannot download unissued APPROVED certificate (403 FORBIDDEN_DOWNLOAD_UNISSUED)', async () => {
+    await assert.rejects(
+      async () => {
+        await certificateService.getCertificatePdfStream(studentUser, certApproved.certificate_id);
+      },
+      (err) => {
+        assert.strictEqual(err.status, 403);
+        assert.strictEqual(err.code, 'FORBIDDEN_DOWNLOAD_UNISSUED');
+        return true;
+      }
+    );
+  });
+
+  await t.test('2. Registrar is not blocked by student issuance gate when inspecting APPROVED certificate', async () => {
+    await assert.rejects(
+      async () => {
+        await certificateService.getCertificatePdfStream(registrarUser, certApproved.certificate_id);
+      },
+      (err) => {
+        assert.strictEqual(err.status, 404);
+        assert.strictEqual(err.code, 'CERTIFICATE_FILE_NOT_FOUND');
+        return true;
+      }
+    );
+  });
+
+  await t.test('3. Student downloading ISSUED certificate passes status check (reaches file check)', async () => {
+    await assert.rejects(
+      async () => {
+        await certificateService.getCertificatePdfStream(studentUser, certIssued.certificate_id);
+      },
+      (err) => {
+        assert.strictEqual(err.status, 404);
+        assert.strictEqual(err.code, 'CERTIFICATE_FILE_NOT_FOUND');
+        return true;
+      }
+    );
+  });
+});
+

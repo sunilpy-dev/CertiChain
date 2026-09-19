@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import jsQR from 'jsqr';
 import { api } from '../services/api';
 import {
   ShieldCheck,
@@ -24,6 +25,42 @@ import {
   Upload,
 } from 'lucide-react';
 
+/**
+ * Validates and extracts a valid CertiChain certificate ID from raw QR text or URL.
+ * Only accepts valid CertiChain format (CERT-YYYY-NNNNNN) or official /verify/ route paths.
+ * Rejects javascript:, data:, and foreign arbitrary URLs.
+ */
+const validateAndExtractCertId = (rawInput) => {
+  if (!rawInput || typeof rawInput !== 'string') return null;
+  const trimmed = rawInput.trim();
+
+  // 1. Direct Certificate ID match: CERT-YYYY-NNNNNN
+  if (/^CERT-\d{4}-\d{6}$/i.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+
+  // 2. URL format: check pathname for /verify/CERT-YYYY-NNNNNN
+  try {
+    let urlObj;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      urlObj = new URL(trimmed);
+    } else if (trimmed.startsWith('/')) {
+      urlObj = new URL(trimmed, window.location.origin);
+    } else {
+      return null;
+    }
+
+    const match = urlObj.pathname.match(/^\/verify\/(CERT-\d{4}-\d{6})$/i);
+    if (match && match[1]) {
+      return match[1].toUpperCase();
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+};
+
 export const PublicVerificationView = () => {
   const { certificateId: routeCertId } = useParams();
   const navigate = useNavigate();
@@ -36,13 +73,15 @@ export const PublicVerificationView = () => {
   const [activeTab, setActiveTab] = useState('ledger');
   const [copiedField, setCopiedField] = useState(null);
 
-  // Optional Web QR Scanner states
+  // Safe Web QR Scanner states & refs
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerError, setScannerError] = useState(null);
   const [scanning, setScanning] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-  const scanIntervalRef = useRef(null);
+  const canvasRef = useRef(null);
+  const animationFrameRef = useRef(null);
+  const isScanningActiveRef = useRef(false);
 
   // Auto-fetch when route param changes
   useEffect(() => {
@@ -55,6 +94,13 @@ export const PublicVerificationView = () => {
       setHasSearched(false);
     }
   }, [routeCertId]);
+
+  // Clean up all video camera streams, animation frames, and canvas refs on unmount
+  useEffect(() => {
+    return () => {
+      stopScanner();
+    };
+  }, []);
 
   const performLookup = async (idToLookup) => {
     if (!idToLookup || !idToLookup.trim()) return;
@@ -92,97 +138,141 @@ export const PublicVerificationView = () => {
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  // Web QR Scanner Handling
+  // Safe QR Scanner with pure-JS Canvas jsQR fallback
   const startScanner = async () => {
     setScannerOpen(true);
     setScannerError(null);
     setScanning(true);
+    isScanningActiveRef.current = true;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
       });
+
+      // Abort if modal was closed before promise resolved
+      if (!isScanningActiveRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play();
+        videoRef.current.setAttribute('playsinline', 'true');
+        await videoRef.current.play().catch(() => {});
       }
 
-      if ('BarcodeDetector' in window) {
-        const barcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
-        scanIntervalRef.current = setInterval(async () => {
-          if (videoRef.current && videoRef.current.readyState >= 2) {
-            try {
-              const barcodes = await barcodeDetector.detect(videoRef.current);
-              if (barcodes && barcodes.length > 0) {
-                handleScannedValue(barcodes[0].rawValue);
-              }
-            } catch {
-              // ignore frame read errors
-            }
-          }
-        }, 400);
-      } else {
-        setScannerError(
-          'Live camera Barcode Detection is not natively supported in this browser. Please enter the Certificate ID manually or upload an image.'
-        );
-      }
+      // Begin animation frame loop for real-time jsQR canvas scanning
+      animationFrameRef.current = requestAnimationFrame(scanVideoFrame);
     } catch (err) {
-      setScannerError('Camera access was denied or unavailable. Please enter the Certificate ID manually.');
+      setScannerError('Camera access was denied or is unavailable on this device. Please enter the Certificate ID manually or upload a QR image.');
       setScanning(false);
     }
   };
 
+  const scanVideoFrame = () => {
+    if (!isScanningActiveRef.current) return;
+
+    const video = videoRef.current;
+    if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0) {
+      if (!canvasRef.current) {
+        canvasRef.current = document.createElement('canvas');
+      }
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(imageData.data, imageData.width, imageData.height, {
+        inversionAttempts: 'dontInvert',
+      });
+
+      if (code && code.data) {
+        const certId = validateAndExtractCertId(code.data);
+        if (certId) {
+          handleScannedCertId(certId);
+          return;
+        }
+      }
+    }
+
+    if (isScanningActiveRef.current) {
+      animationFrameRef.current = requestAnimationFrame(scanVideoFrame);
+    }
+  };
+
   const stopScanner = () => {
-    if (scanIntervalRef.current) {
-      clearInterval(scanIntervalRef.current);
-      scanIntervalRef.current = null;
+    isScanningActiveRef.current = false;
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setScanning(false);
     setScannerOpen(false);
-    setScannerError(null);
   };
 
-  const handleScannedValue = (rawValue) => {
-    if (!rawValue) return;
+  const handleScannedCertId = (certId) => {
     stopScanner();
-
-    // Extract certificate ID if raw value is a full URL e.g. http://.../verify/CERT-2026-000001
-    let extractedId = rawValue.trim();
-    const urlMatch = rawValue.match(/\/verify\/([^/?#]+)/i);
-    if (urlMatch && urlMatch[1]) {
-      extractedId = decodeURIComponent(urlMatch[1]);
-    }
-
-    setSearchQuery(extractedId);
-    navigate(`/verify/${encodeURIComponent(extractedId)}`);
+    setSearchQuery(certId);
+    navigate(`/verify/${encodeURIComponent(certId)}`);
   };
 
-  const handleImageUploadScan = async (e) => {
+  // Safe client-side image file decoding with jsQR in Canvas
+  const handleImageUploadScan = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!('BarcodeDetector' in window)) {
-      setScannerError('Image QR detection requires browser BarcodeDetector support.');
-      return;
-    }
+    setScannerError(null);
+    const reader = new FileReader();
+    reader.onload = (loadEvent) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          canvas.width = img.naturalWidth || img.width;
+          canvas.height = img.naturalHeight || img.height;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-    try {
-      const barcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
-      const imageBitmap = await createImageBitmap(file);
-      const barcodes = await barcodeDetector.detect(imageBitmap);
-      if (barcodes && barcodes.length > 0) {
-        handleScannedValue(barcodes[0].rawValue);
-      } else {
-        setScannerError('No readable QR code found in the uploaded image.');
-      }
-    } catch (err) {
-      setScannerError('Failed to scan image for QR code: ' + err.message);
-    }
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(imageData.data, imageData.width, imageData.height);
+
+          if (code && code.data) {
+            const certId = validateAndExtractCertId(code.data);
+            if (certId) {
+              handleScannedCertId(certId);
+            } else {
+              setScannerError('The scanned QR code is not a valid CertiChain verification code.');
+            }
+          } else {
+            setScannerError('No readable QR code found in the uploaded image.');
+          }
+        } catch (decodeErr) {
+          setScannerError('Failed to decode QR code from image: ' + decodeErr.message);
+        }
+      };
+      img.onerror = () => {
+        setScannerError('Failed to load the selected image file.');
+      };
+      img.src = loadEvent.target.result;
+    };
+    reader.onerror = () => {
+      setScannerError('Failed to read the image file.');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   return (
@@ -239,7 +329,7 @@ export const PublicVerificationView = () => {
         </form>
       </div>
 
-      {/* Optional Web QR Scanner Modal */}
+      {/* Safe Web QR Scanner Modal */}
       {scannerOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-lg max-w-md w-full p-5 space-y-4 shadow-xl">
@@ -283,9 +373,21 @@ export const PublicVerificationView = () => {
                   />
                   <div className="absolute inset-8 border-2 border-dashed border-amber-400/80 rounded-lg pointer-events-none animate-pulse" />
                 </div>
-                <p className="text-[11px] text-center text-slate-500">
-                  Align the certificate's official QR code within the frame to verify automatically.
-                </p>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <p className="text-[11px] text-slate-500">
+                    Align the certificate's QR code within the frame to verify automatically.
+                  </p>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded text-[11px] font-semibold text-slate-700 cursor-pointer shadow-2xs shrink-0">
+                    <Upload className="w-3.5 h-3.5 text-slate-600" />
+                    <span>Upload File</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleImageUploadScan}
+                    />
+                  </label>
+                </div>
               </div>
             )}
 

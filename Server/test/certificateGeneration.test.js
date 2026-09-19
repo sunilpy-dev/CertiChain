@@ -461,7 +461,29 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
 
   // 7. Secure PDF Download Endpoint
   await t.test('7. Secure PDF Download Stream (/api/certificates/:id/download)', async (st) => {
-    await st.test('Authorized student owner can download PDF with correct headers', async () => {
+    await st.test('Student owner is gated (403 FORBIDDEN_DOWNLOAD_UNISSUED) when certificate is only APPROVED', async () => {
+      const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
+        headers: { Authorization: `Bearer ${studentToken}` },
+      });
+      assert.strictEqual(res.status, 403);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'FORBIDDEN_DOWNLOAD_UNISSUED');
+    });
+
+    await st.test('Authorized Institution Admin can preview/download APPROVED certificate PDF', async () => {
+      const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
+        headers: { Authorization: `Bearer ${registrarToken}` },
+      });
+      assert.strictEqual(res.status, 200);
+    });
+
+    await st.test('Authorized student owner can download PDF once certificate status is ISSUED', async () => {
+      // Simulate blockchain confirmation promoting certificate to ISSUED
+      await db.query(
+        "UPDATE certificates SET status = 'ISSUED', issued_at = NOW() WHERE certificate_id = $1;",
+        [generatedCertificateId]
+      );
+
       const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
         headers: { Authorization: `Bearer ${studentToken}` },
       });
@@ -473,13 +495,6 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
       const downloadedBuffer = Buffer.from(arrayBuffer);
       const downloadHash = crypto.createHash('sha256').update(downloadedBuffer).digest('hex');
       assert.strictEqual(downloadHash, generatedCertHash, 'Downloaded file bytes match exact SHA-256');
-    });
-
-    await st.test('Authorized Institution Admin can download certificate PDF', async () => {
-      const res = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
-        headers: { Authorization: `Bearer ${registrarToken}` },
-      });
-      assert.strictEqual(res.status, 200);
     });
 
     await st.test('Unauthorized institution admin cannot download PDF (403 Forbidden)', async () => {

@@ -439,6 +439,16 @@ const certificateService = {
   async getCertificatePdfStream(user, certificateIdentifier) {
     const certificate = await this.getCertificateById(user, certificateIdentifier);
 
+    // Blockchain issuance gating: Student can ONLY download official PDF if certificate is ISSUED
+    if (user.role === 'STUDENT' && certificate.status !== 'ISSUED') {
+      const error = new Error(
+        'Certificate has not been issued on the blockchain yet. Official download will become available once blockchain registration is confirmed.'
+      );
+      error.status = 403;
+      error.code = 'FORBIDDEN_DOWNLOAD_UNISSUED';
+      throw error;
+    }
+
     const fileName = `${certificate.certificate_id}.pdf`;
     const filePath = path.join(config.storage.certificatesDir, fileName);
 
