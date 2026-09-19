@@ -257,6 +257,139 @@ const certificateService = {
   },
 
   /**
+   * Public unauthenticated verification of an academic certificate
+   * Queries PostgreSQL record + live on-chain smart contract record + cryptographic hash verification
+   * @param {string} certificateIdentifier - Certificate ID (e.g., CERT-2026-000001) or UUID
+   * @returns {Promise<object>} Public sanitized certificate verification payload
+   */
+  async verifyPublicCertificate(certificateIdentifier) {
+    if (!certificateIdentifier || typeof certificateIdentifier !== 'string' || !certificateIdentifier.trim()) {
+      const error = new Error('A valid, non-empty certificate identifier is required for public verification.');
+      error.status = 400;
+      error.code = 'INVALID_CERTIFICATE_ID';
+      throw error;
+    }
+
+    const trimmedId = certificateIdentifier.trim();
+
+    // 1. Query PostgreSQL
+    let certificate = await certificateRepository.findByCertificateId(trimmedId);
+    if (!certificate) {
+      certificate = await certificateRepository.findById(trimmedId);
+    }
+
+    if (!certificate) {
+      const error = new Error(`Certificate with identifier '${trimmedId}' was not found in the official CertiChain registry.`);
+      error.status = 404;
+      error.code = 'CERTIFICATE_NOT_FOUND';
+      throw error;
+    }
+
+    // 2. Query DB blockchain transaction record
+    const txs = await blockchainTransactionRepository.findByCertificateId(certificate.id);
+    const confirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && tx.tx_type === 'ISSUE') || txs?.[0] || null;
+
+    // 3. Query live smart contract record
+    let onChainRecord = null;
+    try {
+      onChainRecord = await blockchainService.getOnChainCertificate(certificate.certificate_id);
+    } catch {
+      onChainRecord = null;
+    }
+
+    // 4. Compare hashes
+    let hashComparison = { matches: false, onChainNormalized: '', dbNormalized: '' };
+    if (onChainRecord && onChainRecord.certificateHash && onChainRecord.status !== 0) {
+      try {
+        hashComparison = blockchainService.compareCertificateHashes(
+          onChainRecord.certificateHash,
+          certificate.certificate_hash
+        );
+      } catch {
+        hashComparison = { matches: false, onChainNormalized: '', dbNormalized: '' };
+      }
+    }
+
+    // 5. Verify issuer authorization
+    let issuerAuth = { isAuthorized: false, role: 'UNKNOWN', ownerAddress: null };
+    if (onChainRecord && onChainRecord.issuerWallet && onChainRecord.status !== 0) {
+      try {
+        issuerAuth = await blockchainService.verifyIssuerWallet(onChainRecord.issuerWallet);
+      } catch (err) {
+        issuerAuth = { isAuthorized: false, role: 'ERROR', error: err.message };
+      }
+    }
+
+    // 6. Evaluate authoritative verdict
+    let verdict = 'NOT_FOUND';
+    let statusMessage = '';
+
+    if (certificate.status === 'REVOKED' || (onChainRecord && onChainRecord.status === 2)) {
+      verdict = 'REVOKED';
+      statusMessage = 'Certificate has been revoked by the issuing authority and is no longer active.';
+    } else if (onChainRecord && onChainRecord.status === 1) {
+      if (!hashComparison.matches) {
+        verdict = 'INTEGRITY_MISMATCH';
+        statusMessage = 'Cryptographic integrity mismatch: Registered on-chain hash does not match the authoritative certificate hash.';
+      } else if (!issuerAuth.isAuthorized) {
+        verdict = 'UNAUTHORIZED_ISSUER';
+        statusMessage = 'On-chain certificate was registered by an unauthorized issuer wallet.';
+      } else {
+        verdict = 'VERIFIED_ON_CHAIN';
+        statusMessage = 'Certificate is authentic, intact, and confirmed on the blockchain ledger.';
+      }
+    } else if (onChainRecord && onChainRecord.status === 0) {
+      verdict = 'BLOCKCHAIN_RECORD_NOT_FOUND';
+      statusMessage = certificate.status === 'APPROVED'
+        ? 'Certificate is approved but pending on-chain blockchain registration.'
+        : 'Certificate was not found on the blockchain ledger.';
+    } else {
+      verdict = 'BLOCKCHAIN_RECORD_NOT_FOUND';
+      statusMessage = 'Certificate blockchain verification record could not be retrieved from the network.';
+    }
+
+    // 7. Return sanitized public response (Strictly exclude sensitive IDs & internal metadata)
+    return {
+      certificateId: certificate.certificate_id,
+      studentName: certificate.student_name_snapshot,
+      rollNumber: certificate.roll_number_snapshot,
+      course: certificate.course_snapshot,
+      department: certificate.department_snapshot,
+      institution: certificate.institution_name,
+      issuingAuthority: certificate.issuing_authority,
+      cgpa: certificate.cgpa_snapshot,
+      grade: certificate.grade_snapshot,
+      graduationYear: certificate.graduation_year_snapshot,
+      issueDate: certificate.issue_date,
+      status: certificate.status,
+      certificateHash: certificate.certificate_hash ? `0x${certificate.certificate_hash.toLowerCase()}` : null,
+      issuedAt: certificate.issued_at,
+      revokedAt: certificate.revoked_at,
+      revocationReason: certificate.revocation_reason,
+      verdict,
+      statusMessage,
+      blockchain: {
+        status: onChainRecord ? onChainRecord.statusName : 'NOT_FOUND',
+        statusCode: onChainRecord ? onChainRecord.status : 0,
+        network: 'Hardhat Local',
+        chainId: blockchainService.expectedChainId || 31337,
+        contractAddress: blockchainService.contractAddress || config.blockchain.contractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+        transactionHash: confirmedTx?.transaction_hash || null,
+        blockNumber: confirmedTx?.block_number ? Number(confirmedTx.block_number) : null,
+        confirmations: confirmedTx?.confirmations !== null && confirmedTx?.confirmations !== undefined ? Number(confirmedTx.confirmations) : (confirmedTx ? 1 : 0),
+        issuerWallet: onChainRecord?.issuerWallet || certificate.institution_wallet || null,
+        isIssuerAuthorized: issuerAuth.isAuthorized,
+        issuerRole: issuerAuth.role,
+        onChainHash: onChainRecord?.certificateHash || null,
+        isHashMatch: hashComparison.matches,
+        onChainIssuedAt: onChainRecord?.issuedAt ? new Date(onChainRecord.issuedAt * 1000).toISOString() : null,
+        onChainRevokedAt: onChainRecord?.revokedAt ? new Date(onChainRecord.revokedAt * 1000).toISOString() : null,
+        confirmedAt: confirmedTx?.confirmed_at || confirmedTx?.created_at || null,
+      },
+    };
+  },
+
+  /**
    * List certificates belonging to authenticated student
    */
   async getMyCertificates(user) {

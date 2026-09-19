@@ -139,6 +139,15 @@ function AppRoutes({ user, serverStatus, onLogin, onLogout, authLoading, authErr
       />
 
       <Route
+        path="/verify/:certificateId"
+        element={
+          <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
+            <PublicVerificationView />
+          </AppLayout>
+        }
+      />
+
+      <Route
         path="/pdf-inspector"
         element={
           <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>

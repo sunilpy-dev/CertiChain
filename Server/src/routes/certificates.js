@@ -12,6 +12,9 @@ const upload = multer({
 // Public / Global PDF Inspection Endpoint (Accessible to all roles and unauthenticated verifiers)
 router.post('/inspect', upload.single('file'), certificateController.inspectCertificate);
 
+// Public / Unauthenticated Certificate Verification Endpoint
+router.get('/public/verify/:certificateId', certificateController.verifyPublicCertificate);
+
 // All subsequent certificate endpoints require active authenticated user
 router.use(authenticate);
 

@@ -100,6 +100,10 @@ export const api = {
 
   getCertificateById: (certificateId) => request(`/certificates/${certificateId}`),
 
+  // Phase 8: Public unauthenticated certificate verification
+  verifyPublicCertificate: (certificateId) =>
+    request(`/certificates/public/verify/${encodeURIComponent(certificateId)}`),
+
   recordBlockchainTransaction: (certificateId, data) =>
     request(`/certificates/${certificateId}/record-blockchain-tx`, {
       method: 'POST',

@@ -40,6 +40,20 @@ const certificateController = {
   },
 
   /**
+   * GET /api/certificates/public/verify/:certificateId
+   * Public unauthenticated certificate verification
+   */
+  async verifyPublicCertificate(req, res, next) {
+    try {
+      const { certificateId } = req.params;
+      const result = await certificateService.verifyPublicCertificate(certificateId);
+      return res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/certificates/:certificateId
    * Get certificate metadata by ID
    */
