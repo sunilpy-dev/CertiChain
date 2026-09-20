@@ -439,33 +439,33 @@ export const PublicVerificationView = () => {
           <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
             {/* Verdict Header Banner */}
             {result.verdict === 'VERIFIED_ON_CHAIN' && (
-              <div className="bg-gradient-to-r from-[#0B192C] via-[#1E3E62] to-[#0B192C] text-white p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                <div className="flex items-center gap-4">
+              <div className="bg-gradient-to-r from-[#0B192C] via-[#1E3E62] to-[#0B192C] text-white p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-6">
+                <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
                   <div className="p-3 bg-emerald-500/20 border border-emerald-400/40 rounded-full text-emerald-300 shrink-0">
-                    <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+                    <CheckCircle2 className="w-7 h-7 sm:w-8 sm:h-8 text-emerald-400" />
                   </div>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold uppercase tracking-wider mb-1">
-                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                       <span>Cryptographically Valid & Immutable</span>
                     </div>
                     <h2 className="font-serif-academic text-xl sm:text-2xl font-bold text-white tracking-tight">
                       Official Degree Credential Verified
                     </h2>
-                    <p className="text-xs text-slate-300 mt-0.5">
+                    <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
                       Issued and signed by {result.institution}
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right self-start md:self-auto border-t md:border-t-0 border-white/10 pt-3 md:pt-0">
-                  <div className="text-[10px] uppercase font-bold text-slate-300 tracking-wider">
+                <div className="text-left lg:text-right border-t lg:border-t-0 border-white/10 pt-3.5 lg:pt-0 lg:shrink-0">
+                  <div className="text-[10px] uppercase font-bold text-slate-300 tracking-wider whitespace-nowrap">
                     Certificate Serial ID
                   </div>
-                  <div className="font-mono-crypto text-sm font-bold text-amber-300">
+                  <div className="font-mono-crypto text-sm sm:text-base font-bold text-amber-300 whitespace-nowrap mt-0.5">
                     {result.certificateId}
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
+                  <div className="text-[11px] text-slate-400 mt-0.5 whitespace-nowrap">
                     Conferred: {result.issueDate ? new Date(result.issueDate).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : '—'}
                   </div>
                 </div>
@@ -473,30 +473,30 @@ export const PublicVerificationView = () => {
             )}
 
             {result.verdict === 'REVOKED' && (
-              <div className="bg-rose-950 text-white p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-rose-800">
-                <div className="flex items-center gap-4">
+              <div className="bg-rose-950 text-white p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-6 border-b border-rose-800">
+                <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
                   <div className="p-3 bg-rose-500/20 border border-rose-400/40 rounded-full text-rose-300 shrink-0">
-                    <XCircle className="w-8 h-8 text-rose-400" />
+                    <XCircle className="w-7 h-7 sm:w-8 sm:h-8 text-rose-400" />
                   </div>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-400/30 text-[10px] font-bold uppercase tracking-wider mb-1">
-                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span>Certificate Revoked</span>
                     </div>
                     <h2 className="font-serif-academic text-xl sm:text-2xl font-bold text-white tracking-tight">
                       Credential Revoked By Institution
                     </h2>
-                    <p className="text-xs text-rose-200 mt-0.5">
+                    <p className="text-xs text-rose-200 mt-0.5 leading-relaxed">
                       {result.statusMessage || 'This certificate has been formally invalidated.'}
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right self-start md:self-auto border-t md:border-t-0 border-rose-800 pt-3 md:pt-0">
-                  <div className="text-[10px] uppercase font-bold text-rose-300 tracking-wider">
+                <div className="text-left lg:text-right border-t lg:border-t-0 border-rose-800 pt-3.5 lg:pt-0 lg:shrink-0">
+                  <div className="text-[10px] uppercase font-bold text-rose-300 tracking-wider whitespace-nowrap">
                     Certificate Serial ID
                   </div>
-                  <div className="font-mono-crypto text-sm font-bold text-rose-200">
+                  <div className="font-mono-crypto text-sm sm:text-base font-bold text-rose-200 whitespace-nowrap mt-0.5">
                     {result.certificateId}
                   </div>
                 </div>
@@ -504,30 +504,30 @@ export const PublicVerificationView = () => {
             )}
 
             {result.verdict === 'INTEGRITY_MISMATCH' && (
-              <div className="bg-amber-950 text-white p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-amber-800">
-                <div className="flex items-center gap-4">
+              <div className="bg-amber-950 text-white p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-6 border-b border-amber-800">
+                <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
                   <div className="p-3 bg-amber-500/20 border border-amber-400/40 rounded-full text-amber-300 shrink-0">
-                    <AlertTriangle className="w-8 h-8 text-amber-400" />
+                    <AlertTriangle className="w-7 h-7 sm:w-8 sm:h-8 text-amber-400" />
                   </div>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[10px] font-bold uppercase tracking-wider mb-1">
-                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span>Integrity Mismatch</span>
                     </div>
                     <h2 className="font-serif-academic text-xl sm:text-2xl font-bold text-white tracking-tight">
                       Cryptographic Hash Discrepancy
                     </h2>
-                    <p className="text-xs text-amber-200 mt-0.5">
+                    <p className="text-xs text-amber-200 mt-0.5 leading-relaxed">
                       {result.statusMessage}
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right self-start md:self-auto border-t md:border-t-0 border-amber-800 pt-3 md:pt-0">
-                  <div className="text-[10px] uppercase font-bold text-amber-300 tracking-wider">
+                <div className="text-left lg:text-right border-t lg:border-t-0 border-amber-800 pt-3.5 lg:pt-0 lg:shrink-0">
+                  <div className="text-[10px] uppercase font-bold text-amber-300 tracking-wider whitespace-nowrap">
                     Certificate Serial ID
                   </div>
-                  <div className="font-mono-crypto text-sm font-bold text-amber-200">
+                  <div className="font-mono-crypto text-sm sm:text-base font-bold text-amber-200 whitespace-nowrap mt-0.5">
                     {result.certificateId}
                   </div>
                 </div>
@@ -535,30 +535,30 @@ export const PublicVerificationView = () => {
             )}
 
             {result.verdict === 'BLOCKCHAIN_UNAVAILABLE' && (
-              <div className="bg-amber-950 text-white p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-amber-800">
-                <div className="flex items-center gap-4">
+              <div className="bg-amber-950 text-white p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-6 border-b border-amber-800">
+                <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
                   <div className="p-3 bg-amber-500/20 border border-amber-400/40 rounded-full text-amber-300 shrink-0">
-                    <Cpu className="w-8 h-8 text-amber-400" />
+                    <Cpu className="w-7 h-7 sm:w-8 sm:h-8 text-amber-400" />
                   </div>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[10px] font-bold uppercase tracking-wider mb-1">
-                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span>Blockchain Verification Offline</span>
                     </div>
                     <h2 className="font-serif-academic text-xl sm:text-2xl font-bold text-white tracking-tight">
                       Blockchain Connection Unavailable
                     </h2>
-                    <p className="text-xs text-amber-200 mt-0.5">
+                    <p className="text-xs text-amber-200 mt-0.5 leading-relaxed">
                       {result.statusMessage}
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right self-start md:self-auto border-t md:border-t-0 border-amber-800 pt-3 md:pt-0">
-                  <div className="text-[10px] uppercase font-bold text-amber-300 tracking-wider">
+                <div className="text-left lg:text-right border-t lg:border-t-0 border-amber-800 pt-3.5 lg:pt-0 lg:shrink-0">
+                  <div className="text-[10px] uppercase font-bold text-amber-300 tracking-wider whitespace-nowrap">
                     Certificate Serial ID
                   </div>
-                  <div className="font-mono-crypto text-sm font-bold text-amber-200">
+                  <div className="font-mono-crypto text-sm sm:text-base font-bold text-amber-200 whitespace-nowrap mt-0.5">
                     {result.certificateId}
                   </div>
                 </div>
@@ -566,30 +566,30 @@ export const PublicVerificationView = () => {
             )}
 
             {result.verdict === 'BLOCKCHAIN_RECORD_NOT_FOUND' && (
-              <div className="bg-slate-900 text-white p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800">
-                <div className="flex items-center gap-4">
+              <div className="bg-slate-900 text-white p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-6 border-b border-slate-800">
+                <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
                   <div className="p-3 bg-amber-500/20 border border-amber-400/40 rounded-full text-amber-300 shrink-0">
-                    <Cpu className="w-8 h-8 text-amber-400" />
+                    <Cpu className="w-7 h-7 sm:w-8 sm:h-8 text-amber-400" />
                   </div>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[10px] font-bold uppercase tracking-wider mb-1">
-                      <Cpu className="w-3.5 h-3.5" />
+                      <Cpu className="w-3.5 h-3.5 shrink-0" />
                       <span>Blockchain Registration Pending</span>
                     </div>
                     <h2 className="font-serif-academic text-xl sm:text-2xl font-bold text-white tracking-tight">
                       On-Chain Record Not Found
                     </h2>
-                    <p className="text-xs text-slate-300 mt-0.5">
+                    <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
                       {result.statusMessage}
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right self-start md:self-auto border-t md:border-t-0 border-slate-800 pt-3 md:pt-0">
-                  <div className="text-[10px] uppercase font-bold text-slate-300 tracking-wider">
+                <div className="text-left lg:text-right border-t lg:border-t-0 border-slate-800 pt-3.5 lg:pt-0 lg:shrink-0">
+                  <div className="text-[10px] uppercase font-bold text-slate-300 tracking-wider whitespace-nowrap">
                     Certificate Serial ID
                   </div>
-                  <div className="font-mono-crypto text-sm font-bold text-amber-300">
+                  <div className="font-mono-crypto text-sm sm:text-base font-bold text-amber-300 whitespace-nowrap mt-0.5">
                     {result.certificateId}
                   </div>
                 </div>
