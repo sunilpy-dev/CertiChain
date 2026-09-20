@@ -320,6 +320,12 @@ const studentController = {
         });
       }
 
+      if (sGraduationYear < sAdmissionYear) {
+        return res.status(400).json({
+          error: { code: 'VALIDATION_ERROR', message: 'Graduation year cannot be earlier than admission year.' },
+        });
+      }
+
       // Check if email already exists
       const existingUser = await userRepository.findByEmail(sEmail);
       if (existingUser) {
@@ -337,12 +343,13 @@ const studentController = {
       }
 
       if (inst.email_domain) {
-        const expectedDomain = '@' + inst.email_domain.toLowerCase();
+        const studentDomain = `student.${inst.email_domain.toLowerCase()}`;
+        const expectedDomain = '@' + studentDomain;
         if (!sEmail.endsWith(expectedDomain)) {
           return res.status(400).json({
             error: {
               code: 'INVALID_EMAIL_DOMAIN',
-              message: `Student email "${sEmail}" does not match the institution domain "${expectedDomain}".`,
+              message: `Student email "${sEmail}" does not match the required institutional student domain "${expectedDomain}".`,
             },
           });
         }

@@ -262,30 +262,49 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
   });
 
   // 8. Student Provisioning: Domain Enforcement
-  await t.test('8. Student provisioning rejects email not matching institution domain', async () => {
+  await t.test('8. Student provisioning rejects email not matching institution student domain', async () => {
     const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
-    const res = await fetch(`${baseUrl}/api/students`, {
+    
+    // External domain (e.g. gmail.com)
+    const resExternal = await fetch(`${baseUrl}/api/students`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cseOfficerToken}`,
       },
       body: JSON.stringify({
-        fullName: 'Student With Bad Domain',
-        email: `student.${Date.now()}@gmail.com`, // does not match @nit.local
+        fullName: 'Student With External Domain',
+        email: `student.${Date.now()}@gmail.com`,
         rollNumber: roll,
         course: 'Bachelor of Technology in Computer Engineering',
       }),
     });
+    assert.strictEqual(resExternal.status, 400);
+    const bodyExternal = await resExternal.json();
+    assert.strictEqual(bodyExternal.error.code, 'INVALID_EMAIL_DOMAIN');
 
-    assert.strictEqual(res.status, 400);
-    const body = await res.json();
-    assert.strictEqual(body.error.code, 'INVALID_EMAIL_DOMAIN');
+    // Base institution domain without student subdomain (e.g. @nit.local instead of @student.nit.local)
+    const resBase = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cseOfficerToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Student With Base Domain',
+        email: `student.${Date.now()}@nit.local`,
+        rollNumber: `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`,
+        course: 'Bachelor of Technology in Computer Engineering',
+      }),
+    });
+    assert.strictEqual(resBase.status, 400);
+    const bodyBase = await resBase.json();
+    assert.strictEqual(bodyBase.error.code, 'INVALID_EMAIL_DOMAIN');
   });
 
-  await t.test('9. Student provisioning succeeds with institutional domain email', async () => {
+  await t.test('9. Student provisioning succeeds with institutional student domain email', async () => {
     const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
-    const validEmail = `student.valid.${Date.now()}@nit.local`;
+    const validEmail = `student.valid.${Date.now()}@student.nit.local`;
     const res = await fetch(`${baseUrl}/api/students`, {
       method: 'POST',
       headers: {
@@ -307,6 +326,33 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     assert.strictEqual(res.status, 201);
     const body = await res.json();
     assert.strictEqual(body.student.email, validEmail.toLowerCase());
+  });
+
+  await t.test('9.1. Student provisioning rejects if graduation year is earlier than admission year', async () => {
+    const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
+    const validEmail = `student.invalid.year.${Date.now()}@student.nit.local`;
+    const res = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cseOfficerToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Invalid Timeline Student',
+        email: validEmail,
+        rollNumber: roll,
+        course: 'Bachelor of Technology in Computer Engineering',
+        admissionYear: 2024,
+        graduationYear: 2022, // Invalid: earlier than admission year
+        cgpa: 9.00,
+        grade: 'First Class with Distinction',
+      }),
+    });
+
+    assert.strictEqual(res.status, 400);
+    const body = await res.json();
+    assert.strictEqual(body.error.code, 'VALIDATION_ERROR');
+    assert.ok(body.error.message.includes('Graduation year cannot be earlier than admission year'));
   });
 
   // 10. Missing Institution Wallet Issuance Safety
@@ -341,7 +387,7 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     });
     const { department: sciDept } = await deptRes.json();
 
-    // Provision student
+    // Provision student with derived student subdomain
     const studentRes = await fetch(`${baseUrl}/api/students`, {
       method: 'POST',
       headers: {
@@ -350,7 +396,7 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
       },
       body: JSON.stringify({
         fullName: 'No Wallet Student',
-        email: `student.${Date.now()}@${noWalletInst.email_domain}`,
+        email: `student.${Date.now()}@student.${noWalletInst.email_domain}`,
         rollNumber: `2022-SCI-${Date.now().toString().slice(-4)}`,
         course: 'Bachelor of Science',
         institutionId: noWalletInst.id,

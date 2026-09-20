@@ -84,9 +84,10 @@ const authService = {
     if (institutionId) {
       const inst = await institutionRepository.findById(institutionId);
       if (inst && inst.email_domain) {
-        const expectedDomain = '@' + inst.email_domain.toLowerCase();
+        const studentDomain = `student.${inst.email_domain.toLowerCase()}`;
+        const expectedDomain = '@' + studentDomain;
         if (!email.trim().toLowerCase().endsWith(expectedDomain)) {
-          const err = new Error(`Email address does not match the institution domain "${expectedDomain}".`);
+          const err = new Error(`Email address does not match the institution student domain "${expectedDomain}".`);
           err.statusCode = 400;
           err.code = 'INVALID_EMAIL_DOMAIN';
           throw err;

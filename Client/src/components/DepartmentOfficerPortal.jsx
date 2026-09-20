@@ -128,10 +128,21 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
     setProvisioningLoading(true);
     setFeedback(null);
     try {
-      const emailDomain = user?.institutionEmailDomain || 'nit.local';
-      const fullEmail = provisionEmailLocal.includes('@')
-        ? provisionEmailLocal.trim().toLowerCase()
-        : `${provisionEmailLocal.trim()}@${emailDomain}`.toLowerCase();
+      const cleanLocal = provisionEmailLocal.trim().replace(/^@+/, '').split('@')[0];
+      if (!cleanLocal) {
+        setFeedback({ type: 'error', message: 'Please enter a valid student email username.' });
+        setProvisioningLoading(false);
+        return;
+      }
+      if (provisionForm.graduationYear < provisionForm.admissionYear) {
+        setFeedback({ type: 'error', message: 'Graduation year cannot be earlier than admission year.' });
+        setProvisioningLoading(false);
+        return;
+      }
+
+      const baseDomain = user?.institutionEmailDomain || 'nit.local';
+      const studentDomain = `student.${baseDomain}`;
+      const fullEmail = `${cleanLocal}@${studentDomain}`.toLowerCase();
 
       await api.provisionStudent({
         ...provisionForm,
@@ -149,7 +160,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         email: '',
         password: 'Password@123',
         rollNumber: '',
-        course: 'Bachelor of Engineering in Computer Engineering',
+        course: `Bachelor of Technology in ${user?.departmentName || 'Computer Engineering'}`,
         admissionYear: 2022,
         graduationYear: 2026,
         cgpa: 8.50,
@@ -787,7 +798,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
                     Student Institutional Email <span className="text-rose-600">*</span>
                   </label>
                   <div className="flex items-center rounded border border-slate-300 bg-white overflow-hidden focus-within:border-[#0B192C]">
@@ -795,21 +806,21 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                       required
                       type="text"
                       value={provisionEmailLocal}
-                      onChange={(e) => setProvisionEmailLocal(e.target.value)}
-                      placeholder="aarav.cse"
+                      onChange={(e) => setProvisionEmailLocal(e.target.value.replace(/^@+/, '').split('@')[0])}
+                      placeholder="e.g. sunil"
                       className="w-full px-3.5 py-2 text-xs outline-none bg-transparent font-mono-crypto"
                     />
                     <span className="px-2.5 py-2 bg-slate-100 text-slate-600 font-mono-crypto text-xs border-l border-slate-200 select-none whitespace-nowrap">
-                      @{user?.institutionEmailDomain || 'nit.local'}
+                      @student.{user?.institutionEmailDomain || 'nit.local'}
                     </span>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
                     Initial Password <span className="text-rose-600">*</span>
                   </label>
-                  <div className="relative">
+                  <div className="relative flex items-center">
                     <input
                       required
                       type={showPassword ? 'text' : 'password'}
@@ -821,7 +832,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      className="absolute right-2.5 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
                       title={showPassword ? 'Hide password' : 'Show password'}
                     >
                       {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -831,7 +842,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Degree Program / Course <span className="text-rose-600">*</span>
                 </label>
                 <input
@@ -839,37 +850,38 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                   type="text"
                   value={provisionForm.course}
                   onChange={(e) => setProvisionForm({ ...provisionForm, course: e.target.value })}
-                  placeholder="e.g. Bachelor of Technology in Computer Engineering"
+                  placeholder={`e.g. Bachelor of Technology in ${user?.departmentName || 'Computer Engineering'}`}
                   className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5 h-4 flex items-center whitespace-nowrap">
                     Admission Year
                   </label>
                   <input
                     type="number"
                     value={provisionForm.admissionYear}
                     onChange={(e) => setProvisionForm({ ...provisionForm, admissionYear: parseInt(e.target.value, 10) || 2022 })}
-                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                    className="w-full px-3 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-medium text-slate-800"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5 h-4 flex items-center whitespace-nowrap">
                     Graduation Year
                   </label>
                   <input
                     type="number"
+                    min={provisionForm.admissionYear}
                     value={provisionForm.graduationYear}
                     onChange={(e) => setProvisionForm({ ...provisionForm, graduationYear: parseInt(e.target.value, 10) || 2026 })}
-                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                    className="w-full px-3 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-medium text-slate-800"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                    CGPA <span className="text-rose-600">*</span>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5 h-4 flex items-center whitespace-nowrap">
+                    CGPA <span className="text-rose-600 ml-0.5">*</span>
                   </label>
                   <input
                     required
@@ -879,18 +891,19 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                     max="10"
                     value={provisionForm.cgpa}
                     onChange={(e) => setProvisionForm({ ...provisionForm, cgpa: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-bold"
+                    className="w-full px-3 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-bold text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                    Division Grade
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5 h-4 flex items-center whitespace-nowrap">
+                    Grade / Division <span className="text-rose-600 ml-0.5">*</span>
                   </label>
                   <input
+                    required
                     type="text"
                     value={provisionForm.grade}
                     onChange={(e) => setProvisionForm({ ...provisionForm, grade: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-semibold"
+                    className="w-full px-3 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-semibold text-slate-800"
                   />
                 </div>
               </div>

@@ -61,7 +61,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
   const studentToken = jwt.sign(
     {
       id: 'f0000000-0000-0000-0000-000000000004',
-      email: 'aarav.cse@nit.local',
+      email: 'aarav.kumar@student.nit.local',
       role: 'STUDENT',
       institutionId: NIT_INST_ID,
       departmentId: CSE_DEPT_ID,
@@ -211,7 +211,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
   // 7. Department Officer — Can Enroll Student into Own Department
   await t.test('7. Department Officer can enroll student into own assigned department with valid roll number', async () => {
     const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
-    const email = `student.${Date.now()}@nit.local`;
+    const email = `student.${Date.now()}@student.nit.local`;
     const res = await fetch(`${baseUrl}/api/students`, {
       method: 'POST',
       headers: {
@@ -247,7 +247,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
       },
       body: JSON.stringify({
         fullName: 'Malicious Attempt',
-        email: `malicious.${Date.now()}@nit.local`,
+        email: `malicious.${Date.now()}@student.nit.local`,
         departmentId: ECE_DEPT_ID, // Attempting to provision for ECE while being CSE officer
         rollNumber: roll,
         course: 'Bachelor of Technology in Electronics Engineering',
@@ -270,7 +270,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
       },
       body: JSON.stringify({
         fullName: 'Malicious Inst Attempt',
-        email: `malicious.inst.${Date.now()}@nit.local`,
+        email: `malicious.inst.${Date.now()}@student.nit.local`,
         institutionId: 'a0000000-0000-0000-0000-000000000999',
         rollNumber: roll,
         course: 'Bachelor of Technology in Computer Engineering',
@@ -293,7 +293,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
       },
       body: JSON.stringify({
         fullName: 'Wrong Dept Roll Student',
-        email: `wrong.roll.${Date.now()}@nit.local`,
+        email: `wrong.roll.${Date.now()}@student.nit.local`,
         rollNumber: invalidRoll,
         course: 'Bachelor of Technology in Computer Engineering',
       }),
@@ -316,7 +316,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
       },
       body: JSON.stringify({
         fullName: 'Original Student',
-        email: `dup1.${Date.now()}@nit.local`,
+        email: `dup1.${Date.now()}@student.nit.local`,
         rollNumber: roll,
         course: 'Bachelor of Technology in Computer Engineering',
       }),
@@ -331,7 +331,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
       },
       body: JSON.stringify({
         fullName: 'Duplicate Student',
-        email: `dup2.${Date.now()}@nit.local`,
+        email: `dup2.${Date.now()}@student.nit.local`,
         rollNumber: roll,
         course: 'Bachelor of Technology in Computer Engineering',
       }),
@@ -355,7 +355,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
       },
       body: JSON.stringify({
         fullName: 'Registrar Enrolled IT Student',
-        email: `it.reg.${Date.now()}@nit.local`,
+        email: `it.reg.${Date.now()}@student.nit.local`,
         departmentId: itDeptId,
         rollNumber: itRoll,
         course: 'Bachelor of Technology in Information Technology',
