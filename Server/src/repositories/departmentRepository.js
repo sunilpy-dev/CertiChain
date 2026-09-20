@@ -1,4 +1,4 @@
-﻿const db = require('../config/db');
+const db = require('../config/db');
 
 const departmentRepository = {
   async findById(id) {
@@ -40,6 +40,40 @@ const departmentRepository = {
     `;
     const { rows } = await db.query(query, [institution_id, name, code]);
     return rows[0];
+  },
+
+  async findAllWithDetails(institutionId = null) {
+    let query = `
+      SELECT d.id, d.institution_id, d.name, d.code, d.created_at, d.updated_at,
+             i.name AS institution_name, i.code AS institution_code,
+             COUNT(DISTINCT sp.id) AS students_count,
+             (
+               SELECT u.full_name
+               FROM users u
+               WHERE u.department_id = d.id AND u.role = 'DEPARTMENT_OFFICER'
+               LIMIT 1
+             ) AS officer_name,
+             (
+               SELECT u.email
+               FROM users u
+               WHERE u.department_id = d.id AND u.role = 'DEPARTMENT_OFFICER'
+               LIMIT 1
+             ) AS officer_email
+      FROM departments d
+      JOIN institutions i ON d.institution_id = i.id
+      LEFT JOIN student_profiles sp ON d.id = sp.department_id
+    `;
+    const params = [];
+    if (institutionId) {
+      query += ` WHERE d.institution_id = $1 `;
+      params.push(institutionId);
+    }
+    query += `
+      GROUP BY d.id, d.institution_id, d.name, d.code, d.created_at, d.updated_at, i.name, i.code
+      ORDER BY i.name ASC, d.name ASC;
+    `;
+    const { rows } = await db.query(query, params);
+    return rows;
   }
 };
 

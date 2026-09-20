@@ -103,6 +103,24 @@ const studentProfileRepository = {
     return rows;
   },
 
+  async findByDepartmentId(institutionId, departmentId) {
+    const query = `
+      SELECT sp.id, sp.user_id, sp.institution_id, sp.roll_number, sp.course, sp.department_id,
+             sp.admission_year, sp.graduation_year, sp.cgpa, sp.grade, sp.created_at, sp.updated_at,
+             u.full_name, u.email, u.is_active,
+             d.name AS department_name, d.code AS department_code,
+             i.name AS institution_name
+      FROM student_profiles sp
+      JOIN users u ON sp.user_id = u.id
+      JOIN institutions i ON sp.institution_id = i.id
+      LEFT JOIN departments d ON sp.department_id = d.id
+      WHERE sp.institution_id = $1 AND sp.department_id = $2
+      ORDER BY sp.roll_number ASC;
+    `;
+    const { rows } = await db.query(query, [institutionId, departmentId]);
+    return rows;
+  },
+
   async findAll() {
     const query = `
       SELECT sp.id, sp.user_id, sp.institution_id, sp.roll_number, sp.course, sp.department_id,

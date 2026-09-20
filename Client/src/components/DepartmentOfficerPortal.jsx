@@ -15,10 +15,16 @@ import {
   Award,
   ChevronRight,
   Eye,
+  UserPlus,
+  Users,
+  Lock,
+  Plus,
 } from 'lucide-react';
 
 export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
+  const [activeTab, setActiveTab] = useState(currentTab);
   const [requests, setRequests] = useState([]);
+  const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -28,7 +34,23 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
   const [actionLoading, setActionLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  // Student Provisioning Modal State
+  const [showProvisionModal, setShowProvisionModal] = useState(false);
+  const [provisionForm, setProvisionForm] = useState({
+    fullName: '',
+    email: '',
+    password: 'Password@123',
+    rollNumber: '',
+    course: 'Bachelor of Engineering in Computer Engineering',
+    admissionYear: 2022,
+    graduationYear: 2026,
+    cgpa: 8.50,
+    grade: 'First Class with Distinction',
+  });
+  const [provisioningLoading, setProvisioningLoading] = useState(false);
+
   useEffect(() => {
+    setActiveTab(currentTab);
     if (currentTab === 'queue') {
       setStatusFilter('PENDING_VERIFICATION');
     } else if (currentTab === 'history') {
@@ -36,11 +58,16 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
     }
   }, [currentTab]);
 
-  const fetchRequests = async () => {
+  const fetchData = async () => {
     setLoading(true);
+    setFeedback(null);
     try {
-      const data = await api.listCertificateRequests();
-      setRequests(data?.requests || []);
+      const [reqRes, stuRes] = await Promise.all([
+        api.listCertificateRequests().catch(() => ({ requests: [] })),
+        api.listStudents().catch(() => ({ students: [] })),
+      ]);
+      setRequests(reqRes?.requests || []);
+      setStudents(stuRes?.students || []);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -49,7 +76,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
   };
 
   useEffect(() => {
-    fetchRequests();
+    fetchData();
   }, []);
 
   const handleVerify = async (requestId) => {
@@ -62,7 +89,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         message: 'Academic eligibility verified successfully! Candidate transitioned to DEPARTMENT_VERIFIED.',
       });
       setSelectedRequest(null);
-      fetchRequests();
+      await fetchData();
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -85,11 +112,44 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
       setRejectingRequest(null);
       setRejectionReason('');
       setSelectedRequest(null);
-      fetchRequests();
+      await fetchData();
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleProvisionStudent = async (e) => {
+    e.preventDefault();
+    setProvisioningLoading(true);
+    setFeedback(null);
+    try {
+      await api.provisionStudent({
+        ...provisionForm,
+        departmentId: user?.departmentId,
+      });
+      setFeedback({
+        type: 'success',
+        message: `Student ${provisionForm.fullName} (${provisionForm.rollNumber}) enrolled in ${user?.departmentName || 'department'} successfully!`,
+      });
+      setShowProvisionModal(false);
+      setProvisionForm({
+        fullName: '',
+        email: '',
+        password: 'Password@123',
+        rollNumber: '',
+        course: 'Bachelor of Engineering in Computer Engineering',
+        admissionYear: 2022,
+        graduationYear: 2026,
+        cgpa: 8.50,
+        grade: 'First Class with Distinction',
+      });
+      await fetchData();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setProvisioningLoading(false);
     }
   };
 
@@ -101,6 +161,20 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
       req.roll_number?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       req.course?.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesStatus && matchesSearch;
+  });
+
+  const filteredStudents = students.filter((s) => {
+    const sName = s.fullName || s.full_name || '';
+    const sRoll = s.rollNumber || s.roll_number || '';
+    const sEmail = s.email || '';
+    const sCourse = s.course || '';
+    return (
+      !searchQuery ||
+      sName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      sRoll.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      sEmail.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      sCourse.toLowerCase().includes(searchQuery.toLowerCase())
+    );
   });
 
   const pendingCount = requests.filter((r) => r.status === 'PENDING_VERIFICATION').length;
@@ -118,25 +192,42 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
               Department Officer Workspace
             </span>
             <span className="text-xs text-slate-400">•</span>
-            <span className="text-xs text-slate-500">Computer Engineering Department</span>
+            <span className="text-xs text-slate-500 font-semibold">{user?.departmentName || 'Assigned Department'}</span>
           </div>
           <h1 className="font-serif-academic text-2xl sm:text-3xl font-bold text-[#0B192C] tracking-tight">
-            {currentTab === 'history' ? 'Department Review Records' : 'Department Verification Queue'}
+            {activeTab === 'students'
+              ? 'Department Student Registry & Enrollment'
+              : activeTab === 'history'
+              ? 'Department Review Records'
+              : 'Department Verification Queue'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            {currentTab === 'history'
+            {activeTab === 'students'
+              ? `Departmental student roster for ${user?.departmentName || 'your department'}.`
+              : activeTab === 'history'
               ? 'Historical archive of evaluated and verified candidate requests.'
               : 'Evaluate academic records and verify degree eligibility prior to Registrar approval.'}
           </p>
         </div>
 
-        <button
-          onClick={fetchRequests}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors bg-white shadow-xs self-start sm:self-auto cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>{currentTab === 'history' ? 'Refresh Records' : 'Refresh Queue'}</span>
-        </button>
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+          {activeTab === 'students' && (
+            <button
+              onClick={() => setShowProvisionModal(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Enroll Student</span>
+            </button>
+          )}
+          <button
+            onClick={fetchData}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors bg-white shadow-xs cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -185,147 +276,413 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Total Department Submissions
+              Enrolled Department Students
             </div>
-            <div className="text-2xl font-extrabold text-[#0B192C] mt-1">{requests.length}</div>
+            <div className="text-2xl font-extrabold text-[#0B192C] mt-1">{students.length}</div>
           </div>
           <div className="p-3 bg-slate-100 text-slate-700 rounded border border-slate-200">
-            <FileCheck2 className="w-5 h-5" />
+            <Users className="w-5 h-5" />
           </div>
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
-        {/* Desktop Filter Pills */}
-        <div className="hidden md:flex items-center gap-1.5 w-auto overflow-x-auto pb-1 md:pb-0">
-          {[
-            { id: 'ALL', label: 'All Candidates' },
-            { id: 'PENDING_VERIFICATION', label: `Pending Review (${pendingCount})` },
-            { id: 'DEPARTMENT_VERIFIED', label: 'Verified' },
-            { id: 'APPROVED', label: 'Approved' },
-            { id: 'REJECTED', label: 'Rejected' },
-          ].map((tab) => (
+      {/* Tabs */}
+      <div className="flex border-b border-slate-200 gap-4 text-xs font-semibold overflow-x-auto pb-1">
+        <button
+          onClick={() => setActiveTab('queue')}
+          className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
+            activeTab === 'queue'
+              ? 'border-[#0B192C] text-[#0B192C] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Verification Queue ({pendingCount})
+        </button>
+        <button
+          onClick={() => setActiveTab('history')}
+          className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
+            activeTab === 'history'
+              ? 'border-[#0B192C] text-[#0B192C] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Review History ({requests.length})
+        </button>
+        <button
+          onClick={() => setActiveTab('students')}
+          className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
+            activeTab === 'students'
+              ? 'border-[#0B192C] text-[#0B192C] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Department Students ({students.length})
+        </button>
+      </div>
+
+      {/* ======================================================== */}
+      {/* 1. DEPARTMENT STUDENTS TAB */}
+      {/* ======================================================== */}
+      {activeTab === 'students' && (
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
+            <div className="relative w-full sm:w-80">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search student, roll number, email..."
+                className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+              />
+            </div>
             <button
-              key={tab.id}
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                statusFilter === tab.id
-                  ? 'bg-[#0B192C] text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
+              onClick={() => setShowProvisionModal(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
             >
-              {tab.label}
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Enroll Student</span>
             </button>
-          ))}
-        </div>
-
-        {/* Mobile Filter Dropdown */}
-        <div className="md:hidden w-full">
-          <label htmlFor="dept-status-filter" className="sr-only">
-            Filter Candidate Status
-          </label>
-          <select
-            id="dept-status-filter"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="w-full px-3 py-2 text-xs font-semibold rounded border border-slate-300 bg-slate-50 text-slate-800 focus:border-[#0B192C] outline-none"
-          >
-            <option value="ALL">All Candidates ({requests.length})</option>
-            <option value="PENDING_VERIFICATION">Pending Review ({pendingCount})</option>
-            <option value="DEPARTMENT_VERIFIED">Department Verified ({verifiedCount})</option>
-            <option value="APPROVED">Approved</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
-        </div>
-
-        <div className="relative w-full md:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search student, roll number..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Requests Container: Desktop Table + Mobile Card Transformation */}
-      <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center text-slate-500">
-            <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#0B192C]" />
-            <p className="text-xs font-semibold">Loading Department Queue...</p>
           </div>
-        ) : filteredRequests.length === 0 ? (
-          <div className="p-12 text-center text-slate-500">
-            <UserCheck className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-            <p className="text-sm font-bold text-slate-700">No matching candidates in queue</p>
-            <p className="text-xs text-slate-500 mt-1">
-              All student certificate requests matching this filter have been processed.
-            </p>
-          </div>
-        ) : (
-          <>
-            {/* Desktop Table (Hidden on mobile <768px) */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
-                  <tr>
-                    <th className="p-4">Candidate & Roll No</th>
-                    <th className="p-4">Degree Program</th>
-                    <th className="p-4">Academic Evaluation</th>
-                    <th className="p-4">Submission Date</th>
-                    <th className="p-4">Status</th>
-                    <th className="p-4 text-right">Department Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {filteredRequests.map((req) => (
-                    <tr key={req.id} className="hover:bg-slate-50/75 transition-colors">
-                      <td className="p-4">
-                        <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
-                        <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
-                          {req.roll_number}
-                        </div>
-                      </td>
 
-                      <td className="p-4">
-                        <div className="text-slate-800 font-semibold">{req.course}</div>
-                        <div className="text-[11px] text-slate-500">{req.department_name}</div>
-                      </td>
+          <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+            {loading ? (
+              <div className="p-12 text-center text-slate-500">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#0B192C]" />
+                <p className="text-xs font-semibold">Loading Department Students...</p>
+              </div>
+            ) : filteredStudents.length === 0 ? (
+              <div className="p-12 text-center text-slate-500">
+                <GraduationCap className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                <p className="text-sm font-bold text-slate-700">No students enrolled in this department</p>
+                <button
+                  onClick={() => setShowProvisionModal(true)}
+                  className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B192C] rounded cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Enroll First Student</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
+                      <tr>
+                        <th className="p-4">Student Name & Roll No</th>
+                        <th className="p-4">Email Address</th>
+                        <th className="p-4">Degree Program</th>
+                        <th className="p-4">Academic Performance</th>
+                        <th className="p-4">Cohort Years</th>
+                        <th className="p-4 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredStudents.map((stu) => {
+                        const studentName = stu.fullName || stu.full_name || '—';
+                        const rollNumber = stu.rollNumber || stu.roll_number || '—';
+                        const admissionYear = stu.admissionYear ?? stu.admission_year ?? '—';
+                        const graduationYear = stu.graduationYear ?? stu.graduation_year ?? '—';
 
-                      <td className="p-4">
-                        <div className="font-extrabold text-slate-900">{req.cgpa} CGPA</div>
-                        {req.grade && (
-                          <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
-                            {req.grade}
+                        return (
+                          <tr key={stu.id} className="hover:bg-slate-50/75 transition-colors">
+                            <td className="p-4">
+                              <div className="font-bold text-slate-900 text-sm">{studentName}</div>
+                              <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                                {rollNumber}
+                              </div>
+                            </td>
+                            <td className="p-4 text-slate-600 font-mono-crypto">{stu.email}</td>
+                            <td className="p-4">
+                              <div className="font-semibold text-slate-800">{stu.course}</div>
+                              <div className="text-[11px] text-slate-500">{stu.departmentName || user?.departmentName}</div>
+                            </td>
+                            <td className="p-4">
+                              <div className="font-extrabold text-slate-900">{stu.cgpa} CGPA</div>
+                              {stu.grade && (
+                                <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
+                                  {stu.grade}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-4 text-slate-600">
+                              {admissionYear} – {graduationYear}
+                            </td>
+                            <td className="p-4 text-right">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-bold whitespace-nowrap bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Enrolled
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Card Layout */}
+                <div className="md:hidden divide-y divide-slate-200">
+                  {filteredStudents.map((stu) => {
+                    const studentName = stu.fullName || stu.full_name || '—';
+                    const rollNumber = stu.rollNumber || stu.roll_number || '—';
+                    const admissionYear = stu.admissionYear ?? stu.admission_year ?? '—';
+                    const graduationYear = stu.graduationYear ?? stu.graduation_year ?? '—';
+
+                    return (
+                      <div key={stu.id} className="p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-slate-900 text-sm">{studentName}</div>
+                            <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                              {rollNumber}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono-crypto mt-0.5">{stu.email}</div>
                           </div>
-                        )}
-                      </td>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Enrolled
+                          </span>
+                        </div>
 
-                      <td className="p-4 text-slate-600">
-                        {new Date(req.created_at).toLocaleDateString()}
-                      </td>
+                        <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
+                          <div>
+                            <span className="text-slate-400 text-[10px] font-bold block uppercase">Degree Program</span>
+                            <span className="text-slate-800 font-semibold truncate block">{stu.course}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 text-[10px] font-bold block uppercase">Academic Standing</span>
+                            <span className="font-bold text-slate-900">{stu.cgpa} CGPA</span>
+                          </div>
+                        </div>
 
-                      <td className="p-4">
+                        <div className="text-[11px] text-slate-500 flex items-center justify-between pt-0.5">
+                          <span>Timeline Cohort</span>
+                          <span className="font-semibold text-slate-700">{admissionYear} – {graduationYear}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* 2. VERIFICATION QUEUE & REVIEW HISTORY TABS */}
+      {/* ======================================================== */}
+      {(activeTab === 'queue' || activeTab === 'history') && (
+        <>
+          {/* Filter & Search Bar */}
+          <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+            {/* Desktop Filter Pills */}
+            <div className="hidden md:flex items-center gap-1.5 w-auto overflow-x-auto pb-1 md:pb-0">
+              {[
+                { id: 'ALL', label: 'All Candidates' },
+                { id: 'PENDING_VERIFICATION', label: `Pending Review (${pendingCount})` },
+                { id: 'DEPARTMENT_VERIFIED', label: 'Verified' },
+                { id: 'APPROVED', label: 'Approved' },
+                { id: 'REJECTED', label: 'Rejected' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    statusFilter === tab.id
+                      ? 'bg-[#0B192C] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Mobile Filter Dropdown */}
+            <div className="md:hidden w-full">
+              <label htmlFor="dept-status-filter" className="sr-only">
+                Filter Candidate Status
+              </label>
+              <select
+                id="dept-status-filter"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold rounded border border-slate-300 bg-slate-50 text-slate-800 focus:border-[#0B192C] outline-none"
+              >
+                <option value="ALL">All Candidates ({requests.length})</option>
+                <option value="PENDING_VERIFICATION">Pending Review ({pendingCount})</option>
+                <option value="DEPARTMENT_VERIFIED">Department Verified ({verifiedCount})</option>
+                <option value="APPROVED">Approved</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+            </div>
+
+            <div className="relative w-full md:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search student, roll number..."
+                className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Requests Container */}
+          <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+            {loading ? (
+              <div className="p-12 text-center text-slate-500">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#0B192C]" />
+                <p className="text-xs font-semibold">Loading Department Queue...</p>
+              </div>
+            ) : filteredRequests.length === 0 ? (
+              <div className="p-12 text-center text-slate-500">
+                <UserCheck className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                <p className="text-sm font-bold text-slate-700">No matching candidates in queue</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  All student certificate requests matching this filter have been processed.
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
+                      <tr>
+                        <th className="p-4">Candidate & Roll No</th>
+                        <th className="p-4">Degree Program</th>
+                        <th className="p-4">Academic Evaluation</th>
+                        <th className="p-4">Submission Date</th>
+                        <th className="p-4">Status</th>
+                        <th className="p-4 text-right">Department Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredRequests.map((req) => (
+                        <tr key={req.id} className="hover:bg-slate-50/75 transition-colors">
+                          <td className="p-4">
+                            <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
+                            <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                              {req.roll_number}
+                            </div>
+                          </td>
+
+                          <td className="p-4">
+                            <div className="text-slate-800 font-semibold">{req.course}</div>
+                            <div className="text-[11px] text-slate-500">{req.department_name}</div>
+                          </td>
+
+                          <td className="p-4">
+                            <div className="font-extrabold text-slate-900">{req.cgpa} CGPA</div>
+                            {req.grade && (
+                              <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
+                                {req.grade}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="p-4 text-slate-600">
+                            {new Date(req.created_at).toLocaleDateString()}
+                          </td>
+
+                          <td className="p-4">
+                            <StatusBadge status={req.status} />
+                          </td>
+
+                          <td className="p-4 text-right">
+                            {req.status === 'PENDING_VERIFICATION' ? (
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  onClick={() => setSelectedRequest(req)}
+                                  className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                >
+                                  View Details
+                                </button>
+                                <button
+                                  onClick={() => handleVerify(req.id)}
+                                  disabled={actionLoading}
+                                  className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-emerald-700 hover:bg-emerald-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                >
+                                  Verify
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    setRejectingRequest(req);
+                                    setRejectionReason('');
+                                  }}
+                                  disabled={actionLoading}
+                                  className="px-3.5 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setSelectedRequest(req)}
+                                className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
+                              >
+                                View Details
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Card Layout */}
+                <div className="md:hidden divide-y divide-slate-200">
+                  {filteredRequests.map((req) => (
+                    <div key={req.id} className="p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
+                          <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                            {req.roll_number}
+                          </div>
+                        </div>
                         <StatusBadge status={req.status} />
-                      </td>
+                      </div>
 
-                      <td className="p-4 text-right">
+                      <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
+                        <div>
+                          <span className="text-slate-400 text-[10px] font-bold block">Course</span>
+                          <span className="text-slate-800 font-semibold truncate block">{req.course}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 text-[10px] font-bold block">Academic Evaluation</span>
+                          <span className="font-bold text-slate-900">{req.cgpa} CGPA {req.grade && `(${req.grade})`}</span>
+                        </div>
+                      </div>
+
+                      {req.request_reason && (
+                        <div className="text-xs text-slate-600 bg-white p-2 rounded border border-slate-100">
+                          <span className="text-[10px] font-bold text-slate-400 block uppercase">Reason:</span>
+                          <p className="line-clamp-2">{req.request_reason}</p>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        <span className="text-[11px] text-slate-400">
+                          {new Date(req.created_at).toLocaleDateString()}
+                        </span>
+
                         {req.status === 'PENDING_VERIFICATION' ? (
-                          <div className="flex items-center justify-end gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               onClick={() => setSelectedRequest(req)}
-                              className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
                             >
                               View Details
                             </button>
                             <button
                               onClick={() => handleVerify(req.id)}
                               disabled={actionLoading}
-                              className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-emerald-700 hover:bg-emerald-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                              className="px-3 py-1.5 rounded font-bold text-xs text-white bg-emerald-700 hover:bg-emerald-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
                             >
                               Verify
                             </button>
@@ -335,7 +692,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                                 setRejectionReason('');
                               }}
                               disabled={actionLoading}
-                              className="px-3.5 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+                              className="px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
                             >
                               Reject
                             </button>
@@ -343,96 +700,196 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                         ) : (
                           <button
                             onClick={() => setSelectedRequest(req)}
-                            className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
+                            className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
                           >
                             View Details
                           </button>
                         )}
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Card Layout (Visible only on mobile <768px) */}
-            <div className="md:hidden divide-y divide-slate-200">
-              {filteredRequests.map((req) => (
-                <div key={req.id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
-                      <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
-                        {req.roll_number}
-                      </div>
-                    </div>
-                    <StatusBadge status={req.status} />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
-                    <div>
-                      <span className="text-slate-400 text-[10px] font-bold block">Course</span>
-                      <span className="text-slate-800 font-semibold truncate block">{req.course}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 text-[10px] font-bold block">Academic Evaluation</span>
-                      <span className="font-bold text-slate-900">{req.cgpa} CGPA {req.grade && `(${req.grade})`}</span>
-                    </div>
-                  </div>
-
-                  {req.request_reason && (
-                    <div className="text-xs text-slate-600 bg-white p-2 rounded border border-slate-100">
-                      <span className="text-[10px] font-bold text-slate-400 block uppercase">Reason:</span>
-                      <p className="line-clamp-2">{req.request_reason}</p>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                    <span className="text-[11px] text-slate-400">
-                      {new Date(req.created_at).toLocaleDateString()}
-                    </span>
-
-                    {req.status === 'PENDING_VERIFICATION' ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          onClick={() => setSelectedRequest(req)}
-                          className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
-                        >
-                          View Details
-                        </button>
-                        <button
-                          onClick={() => handleVerify(req.id)}
-                          disabled={actionLoading}
-                          className="px-3 py-1.5 rounded font-bold text-xs text-white bg-emerald-700 hover:bg-emerald-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                        >
-                          Verify
-                        </button>
-                        <button
-                          onClick={() => {
-                            setRejectingRequest(req);
-                            setRejectionReason('');
-                          }}
-                          disabled={actionLoading}
-                          className="px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => setSelectedRequest(req)}
-                        className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
-                      >
-                        View Details
-                      </button>
-                    )}
-                  </div>
                 </div>
-              ))}
+              </>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ======================================================== */}
+      {/* STUDENT ENROLLMENT MODAL (DEPARTMENT-LOCKED) */}
+      {/* ======================================================== */}
+      {showProvisionModal && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-slate-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="font-serif-academic text-base font-bold text-[#0B192C] flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-[#0B192C]" />
+                Enroll Student — {user?.departmentName || 'Department'}
+              </h3>
+              <button
+                onClick={() => setShowProvisionModal(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+              >
+                ✕
+              </button>
             </div>
-          </>
-        )}
-      </div>
+
+            {/* Department Lock Notice */}
+            <div className="p-3 bg-emerald-50 rounded border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
+              <Lock className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                <strong>Department Scope Locked:</strong> You are provisioning directly into{' '}
+                <strong>{user?.departmentName || 'your assigned department'}</strong>.
+              </span>
+            </div>
+
+            <form onSubmit={handleProvisionStudent} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Student Full Name <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={provisionForm.fullName}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, fullName: e.target.value })}
+                    placeholder="e.g. Aarav Sharma"
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    University Roll Number <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={provisionForm.rollNumber}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, rollNumber: e.target.value.toUpperCase() })}
+                    placeholder="e.g. 2022-CSE-043"
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto uppercase"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-0.5">Must contain department code.</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Student Email <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    value={provisionForm.email}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, email: e.target.value })}
+                    placeholder="aarav.cse@nit.local"
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Initial Password <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    type="password"
+                    value={provisionForm.password}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, password: e.target.value })}
+                    placeholder="Password@123"
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Degree Program / Course <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={provisionForm.course}
+                  onChange={(e) => setProvisionForm({ ...provisionForm, course: e.target.value })}
+                  placeholder="e.g. Bachelor of Technology in Computer Engineering"
+                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Admission Year
+                  </label>
+                  <input
+                    type="number"
+                    value={provisionForm.admissionYear}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, admissionYear: parseInt(e.target.value, 10) })}
+                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Graduation Year
+                  </label>
+                  <input
+                    type="number"
+                    value={provisionForm.graduationYear}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, graduationYear: parseInt(e.target.value, 10) })}
+                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    CGPA <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="10"
+                    value={provisionForm.cgpa}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, cgpa: parseFloat(e.target.value) })}
+                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Division Grade
+                  </label>
+                  <input
+                    type="text"
+                    value={provisionForm.grade}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, grade: e.target.value })}
+                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowProvisionModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={provisioningLoading}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {provisioningLoading ? 'Enrolling...' : 'Confirm Student Enrollment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Rejection Reason Modal */}
       {rejectingRequest && (

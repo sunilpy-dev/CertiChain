@@ -118,21 +118,37 @@ const studentController = {
 
   /**
    * GET /api/students
-   * List provisioned students for the authenticated administrator's institution
+   * List provisioned students according to caller's role scope
    */
   async listStudents(req, res, next) {
     try {
       let students = [];
       if (req.user.role === 'PLATFORM_ADMIN') {
-        const { institutionId } = req.query;
-        if (institutionId) {
+        const { institutionId, departmentId } = req.query;
+        if (institutionId && departmentId) {
+          students = await studentProfileRepository.findByDepartmentId(institutionId, departmentId);
+        } else if (institutionId) {
           students = await studentProfileRepository.findByInstitutionId(institutionId);
         } else {
           students = await studentProfileRepository.findAll();
         }
+      } else if (req.user.role === 'INSTITUTION_ADMIN') {
+        const { departmentId } = req.query;
+        if (departmentId) {
+          students = await studentProfileRepository.findByDepartmentId(req.user.institutionId, departmentId);
+        } else {
+          students = await studentProfileRepository.findByInstitutionId(req.user.institutionId);
+        }
+      } else if (req.user.role === 'DEPARTMENT_OFFICER') {
+        // Department Officer: strictly scoped to own institution + assigned department
+        students = await studentProfileRepository.findByDepartmentId(
+          req.user.institutionId,
+          req.user.departmentId
+        );
       } else {
-        // Institution Admin: strictly scoped to own institution
-        students = await studentProfileRepository.findByInstitutionId(req.user.institutionId);
+        return res.status(403).json({
+          error: { code: 'FORBIDDEN', message: 'You do not have permission to list students.' },
+        });
       }
 
       return res.status(200).json({
@@ -176,7 +192,7 @@ const studentController = {
   /**
    * POST /api/students
    * Provision a new student account + academic profile inside an institution
-   * Restricted to INSTITUTION_ADMIN and PLATFORM_ADMIN
+   * Authorized: PLATFORM_ADMIN (global), INSTITUTION_ADMIN (institution-wide), DEPARTMENT_OFFICER (department-locked)
    */
   async provisionStudent(req, res, next) {
     const client = await db.getClient();
@@ -205,17 +221,56 @@ const studentController = {
       const sEmail = (email || '').trim().toLowerCase();
       const sRollNumber = (roll_number || rollNumber || '').trim();
       const sCourse = (course || '').trim();
-      const sDepartmentId = department_id || departmentId;
+      let sDepartmentId = department_id || departmentId;
       const sAdmissionYear = parseInt(admission_year || admissionYear || 2022, 10);
       const sGraduationYear = parseInt(graduation_year || graduationYear || 2026, 10);
       const sCgpa = parseFloat(cgpa || 8.50);
       const sGrade = (grade || 'First Class with Distinction').trim();
       const rawPassword = (password || 'Password@123').trim();
 
-      // Determine and enforce target institution
+      // 1. Role Scope & Boundary Enforcement
       let targetInstitutionId = req.user.institutionId;
+
       if (req.user.role === 'PLATFORM_ADMIN') {
         targetInstitutionId = institution_id || institutionId || targetInstitutionId;
+      } else if (req.user.role === 'INSTITUTION_ADMIN') {
+        targetInstitutionId = req.user.institutionId;
+        const requestedInst = institution_id || institutionId;
+        if (requestedInst && requestedInst !== req.user.institutionId) {
+          return res.status(403).json({
+            error: {
+              code: 'FORBIDDEN_INSTITUTION_ACCESS',
+              message: 'Registrars cannot provision students in another institution.',
+            },
+          });
+        }
+      } else if (req.user.role === 'DEPARTMENT_OFFICER') {
+        targetInstitutionId = req.user.institutionId;
+        const requestedInst = institution_id || institutionId;
+        if (requestedInst && requestedInst !== req.user.institutionId) {
+          return res.status(403).json({
+            error: {
+              code: 'FORBIDDEN_INSTITUTION_ACCESS',
+              message: 'Department Officers cannot provision students in another institution.',
+            },
+          });
+        }
+
+        const requestedDept = department_id || departmentId;
+        if (requestedDept && requestedDept !== req.user.departmentId) {
+          return res.status(403).json({
+            error: {
+              code: 'FORBIDDEN_DEPARTMENT_ACCESS',
+              message: 'Department Officers can only enroll students into their assigned department.',
+            },
+          });
+        }
+        // Force authoritative department ID from JWT
+        sDepartmentId = req.user.departmentId;
+      } else {
+        return res.status(403).json({
+          error: { code: 'FORBIDDEN', message: 'You do not have permission to provision students.' },
+        });
       }
 
       if (!targetInstitutionId) {
@@ -227,7 +282,7 @@ const studentController = {
         });
       }
 
-      // 1. Validation
+      // Basic Field Validation
       if (!sFullName) {
         return res.status(400).json({
           error: { code: 'VALIDATION_ERROR', message: 'Full name is required.' },
@@ -295,6 +350,19 @@ const studentController = {
         });
       }
 
+      // Department-Specific Roll Number Validation:
+      // The roll number MUST contain the department code (e.g. 'CSE', 'ECE', 'ME')
+      const expectedCode = dept.code.toUpperCase();
+      const rollUpper = sRollNumber.toUpperCase();
+      if (!rollUpper.includes(expectedCode)) {
+        return res.status(400).json({
+          error: {
+            code: 'INVALID_ROLL_NUMBER_FORMAT',
+            message: `Roll number "${sRollNumber}" does not match the department code "${dept.code}". Expected format like "2022-${dept.code}-001".`,
+          },
+        });
+      }
+
       // 2. Hash Password
       const passwordHash = await bcrypt.hash(rawPassword, 10);
 
@@ -350,6 +418,7 @@ const studentController = {
           email: sEmail,
           course: sCourse,
           department_id: sDepartmentId,
+          department_code: dept.code,
           cgpa: sCgpa,
           grade: sGrade,
           provisioned_by: req.user.email,
@@ -367,6 +436,7 @@ const studentController = {
           institutionId: targetInstitutionId,
           departmentId: sDepartmentId,
           departmentName: dept.name,
+          departmentCode: dept.code,
           rollNumber: createdProfile.roll_number,
           course: createdProfile.course,
           admissionYear: createdProfile.admission_year,

@@ -11,7 +11,7 @@ router.get('/me', authorize(['STUDENT']), studentController.getProfile);
 router.put('/me', authorize(['STUDENT']), studentController.updateProfile);
 
 // Administrative provisioning and list routes
-router.get('/', authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']), studentController.listStudents);
-router.post('/', authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']), studentController.provisionStudent);
+router.get('/', authorize(['DEPARTMENT_OFFICER', 'INSTITUTION_ADMIN', 'PLATFORM_ADMIN']), studentController.listStudents);
+router.post('/', authorize(['DEPARTMENT_OFFICER', 'INSTITUTION_ADMIN', 'PLATFORM_ADMIN']), studentController.provisionStudent);
 
 module.exports = router;

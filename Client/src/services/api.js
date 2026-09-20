@@ -153,6 +153,23 @@ export const api = {
   // Platform Admin
   listInstitutions: () => request('/admin/institutions'),
 
+  createInstitution: (institutionData) =>
+    request('/admin/institutions', {
+      method: 'POST',
+      body: JSON.stringify(institutionData),
+    }),
+
+  listAdminDepartments: (institutionId) => {
+    const query = institutionId ? `?institutionId=${encodeURIComponent(institutionId)}` : '';
+    return request(`/admin/departments${query}`);
+  },
+
+  createDepartment: (departmentData) =>
+    request('/admin/departments', {
+      method: 'POST',
+      body: JSON.stringify(departmentData),
+    }),
+
   listUsers: (params = {}) => {
     const query = new URLSearchParams();
     if (params.role) query.append('role', params.role);
@@ -160,6 +177,12 @@ export const api = {
     const queryString = query.toString() ? `?${query.toString()}` : '';
     return request(`/admin/users${queryString}`);
   },
+
+  provisionAuthority: (userData) =>
+    request('/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(userData),
+    }),
 
   getSystemStats: () => request('/admin/stats'),
 
