@@ -210,21 +210,44 @@ Original PDF passes. A modified PDF fails. A changed supported field can be show
 
 ---
 
-## PHASE 10 — Revocation
+## PHASE 10 — Multi-Tenant Institutional RBAC, Scoping & Revocation
 
 ### Objective
-Implement trustworthy certificate revocation.
+Implement multi-tenant institutional isolation, department-level scoping, and trustworthy certificate revocation.
 
 ### Tasks
-- Registrar-only revoke action.
-- Revocation reason off-chain.
-- Blockchain revoke transaction.
-- Confirmation handling.
-- Public status update.
-- Audit record.
+- Multi-tenant relational schema (`institutions.email_domain`, `departments.uq_institution_dept_code`).
+- Platform Admin institution and department management.
+- Authority provisioning (`INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`) with domain validation.
+- Department Officer department-locking and roll-number code validation.
+- Registrar-only revoke action with off-chain reason and on-chain status tracking.
+- Audit records for all authority mutations.
 
 ### Acceptance
-A revoked certificate remains traceable but is publicly shown as `REVOKED`.
+- Multi-tenant boundaries strictly isolate institution data.
+- Department Officers are strictly scoped to their assigned departments.
+- A revoked certificate remains traceable but is publicly shown as `REVOKED`.
+
+---
+
+## PHASE 10.0.2 — Institutional Identity, Derived Student Subdomain & Issuer-Wallet Safety
+
+### Objective
+Establish institutional email domain enforcement, derived student subdomains, institutional issuer-wallet lifecycle, and pre-issuance MetaMask safety gating.
+
+### Tasks
+- Institutional base domain configuration (`institutions.email_domain`).
+- Derived student email subdomain architecture (`username@student.<institution.email_domain>`).
+- EVM address validation and checksumming (`ethers.getAddress`).
+- Issuer-wallet rotation with immutable audit logs (`ISSUER_WALLET_ROTATED`).
+- Pre-issuance MetaMask wallet safety matching with blocking `WalletMismatchModal`.
+- Backend missing-wallet issuance rejection (`400 MISSING_INSTITUTION_WALLET`).
+- Academic timeline validation (`graduationYear >= admissionYear`) and responsive metric layout.
+
+### Acceptance
+- Authority accounts use `@<email_domain>` and student accounts strictly use `@student.<email_domain>`.
+- Mismatched or unconfigured issuer wallets are blocked before incurring blockchain gas fees.
+- All integration suites pass with 100% success (191/191 tests).
 
 ---
 
