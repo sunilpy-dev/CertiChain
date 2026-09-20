@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test",
+    "test": "node --test test/health.test.js test/database.test.js test/auth.test.js test/rbac.test.js test/certificateRequests.test.js test/certificateGeneration.test.js test/pdfIntegrity.test.js test/publicVerification.test.js test/certificateService.test.js test/blockchainService.test.js",
     "db:reset": "node src/scripts/resetDb.js"
   },
   "dependencies": {

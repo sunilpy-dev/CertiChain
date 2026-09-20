@@ -291,9 +291,11 @@ const certificateService = {
 
     // 3. Query live smart contract record
     let onChainRecord = null;
+    let rpcError = null;
     try {
       onChainRecord = await blockchainService.getOnChainCertificate(certificate.certificate_id);
-    } catch {
+    } catch (err) {
+      rpcError = err;
       onChainRecord = null;
     }
 
@@ -327,6 +329,9 @@ const certificateService = {
     if (certificate.status === 'REVOKED' || (onChainRecord && onChainRecord.status === 2)) {
       verdict = 'REVOKED';
       statusMessage = 'Certificate has been revoked by the issuing authority and is no longer active.';
+    } else if (rpcError && !onChainRecord) {
+      verdict = 'BLOCKCHAIN_UNAVAILABLE';
+      statusMessage = 'The blockchain verification network is currently unavailable. The certificate record was found in the local registry, but live on-chain verification could not be completed.';
     } else if (onChainRecord && onChainRecord.status === 1) {
       if (!hashComparison.matches) {
         verdict = 'INTEGRITY_MISMATCH';
@@ -345,7 +350,7 @@ const certificateService = {
         : 'Certificate was not found on the blockchain ledger.';
     } else {
       verdict = 'BLOCKCHAIN_RECORD_NOT_FOUND';
-      statusMessage = 'Certificate blockchain verification record could not be retrieved from the network.';
+      statusMessage = 'Certificate was not found on the blockchain ledger.';
     }
 
     // 7. Return sanitized public response (Strictly exclude sensitive IDs & internal metadata)
@@ -369,8 +374,8 @@ const certificateService = {
       verdict,
       statusMessage,
       blockchain: {
-        status: onChainRecord ? onChainRecord.statusName : 'NOT_FOUND',
-        statusCode: onChainRecord ? onChainRecord.status : 0,
+        status: rpcError ? 'BLOCKCHAIN_UNAVAILABLE' : (onChainRecord ? onChainRecord.statusName : 'NOT_FOUND'),
+        statusCode: rpcError ? null : (onChainRecord ? onChainRecord.status : 0),
         network: 'Hardhat Local',
         chainId: blockchainService.expectedChainId || 31337,
         contractAddress: blockchainService.contractAddress || config.blockchain.contractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
@@ -380,11 +385,12 @@ const certificateService = {
         issuerWallet: onChainRecord?.issuerWallet || certificate.institution_wallet || null,
         isIssuerAuthorized: issuerAuth.isAuthorized,
         issuerRole: issuerAuth.role,
-        onChainHash: onChainRecord?.certificateHash || null,
+        onChainHash: (onChainRecord && onChainRecord.certificateHash && onChainRecord.status !== 0) ? onChainRecord.certificateHash : null,
         isHashMatch: hashComparison.matches,
         onChainIssuedAt: onChainRecord?.issuedAt ? new Date(onChainRecord.issuedAt * 1000).toISOString() : null,
         onChainRevokedAt: onChainRecord?.revokedAt ? new Date(onChainRecord.revokedAt * 1000).toISOString() : null,
         confirmedAt: confirmedTx?.confirmed_at || confirmedTx?.created_at || null,
+        error: rpcError?.code || null,
       },
     };
   },
@@ -472,6 +478,12 @@ const certificateService = {
 
   /**
    * Inspect uploaded certificate PDF file bytes
+   * Computes SHA-256 over raw uploaded buffer, extracts fields without canonical fallbacks,
+   * retrieves canonical DB record, queries live CertiChain smart contract for on-chain status,
+   * performs field-level comparison (with text/cohort/date normalization), and returns structured comparison & technical proof.
+   * @param {Buffer} fileBuffer - Raw uploaded PDF file bytes
+   * @param {string} [fileName] - Original uploaded filename
+   * @returns {Promise<object>} Inspection analysis payload
    */
   async inspectCertificate(fileBuffer, fileName = 'certificate.pdf') {
     if (!fileBuffer || !Buffer.isBuffer(fileBuffer)) {
@@ -488,65 +500,367 @@ const certificateService = {
       .digest('hex')
       .toLowerCase();
 
-    // 2. Parse text content from PDF with pdf-parse
+    // 2. Parse CMaps and decode PDF content streams with accurate coordinate tracking
+    const zlib = require('zlib');
+    const str = fileBuffer.toString('binary');
+    const cmaps = {};
+
+    const extractCmapsFromContent = (content) => {
+      // Parse bfchar entries: beginbfchar ... <codeHex> <unicodeHex> ... endbfchar
+      const bfcharBlockRegex = /beginbfchar([\s\S]*?)endbfchar/g;
+      let blockMatch;
+      while ((blockMatch = bfcharBlockRegex.exec(content)) !== null) {
+        const bfcharRegex = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g;
+        let bfc;
+        while ((bfc = bfcharRegex.exec(blockMatch[1])) !== null) {
+          const code = parseInt(bfc[1], 16);
+          const unicodeChar = String.fromCharCode(parseInt(bfc[2], 16));
+          cmaps[code] = unicodeChar;
+        }
+      }
+      // Parse bfrange entries: beginbfrange ... <startHex> <endHex> <startUnicodeHex> ... endbfrange
+      const bfrangeBlockRegex = /beginbfrange([\s\S]*?)endbfrange/g;
+      let rangeBlockMatch;
+      while ((rangeBlockMatch = bfrangeBlockRegex.exec(content)) !== null) {
+        const bfrangeRegex = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g;
+        let bfr;
+        while ((bfr = bfrangeRegex.exec(rangeBlockMatch[1])) !== null) {
+          const start = parseInt(bfr[1], 16);
+          const end = parseInt(bfr[2], 16);
+          let uniStart = parseInt(bfr[3], 16);
+          for (let c = start; c <= end; c++) {
+            cmaps[c] = String.fromCharCode(uniStart++);
+          }
+        }
+      }
+    };
+
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    let sMatch;
+    const contentStreams = [];
+
+    while ((sMatch = streamRegex.exec(str)) !== null) {
+      const raw = Buffer.from(sMatch[1], 'binary');
+      let decomp = null;
+      try {
+        decomp = zlib.inflateSync(raw).toString('binary');
+      } catch {
+        try {
+          decomp = zlib.inflateRawSync(raw).toString('binary');
+        } catch {
+          decomp = raw.toString('binary');
+        }
+      }
+      if (decomp) {
+        if (decomp.includes('begincmap')) {
+          extractCmapsFromContent(decomp);
+        }
+        if (decomp.includes('BT') || decomp.includes('Tj') || decomp.includes('TJ')) {
+          contentStreams.push(decomp);
+        }
+      }
+    }
+
+    const decodePdfChars = (rawStr) => {
+      let result = '';
+      for (let i = 0; i < rawStr.length; i++) {
+        const code = rawStr.charCodeAt(i);
+        // Check 2-byte CID if high byte was 0
+        if (code === 0 && i + 1 < rawStr.length) {
+          const nextCode = rawStr.charCodeAt(i + 1);
+          if (cmaps[nextCode] !== undefined) {
+            result += cmaps[nextCode];
+            i++;
+            continue;
+          }
+        }
+        if (code === 0x95) {
+          result += ' • ';
+        } else if (code === 0x96) {
+          result += ' – ';
+        } else if (code === 0x97) {
+          result += ' — ';
+        } else if (code >= 32 && code <= 126) {
+          result += String.fromCharCode(code);
+        } else if (code >= 160 && code <= 255) {
+          result += String.fromCharCode(code);
+        } else if (cmaps[code] !== undefined) {
+          result += cmaps[code];
+        }
+      }
+      return result;
+    };
+
+    // 3. Reconstruct text items with coordinate tracking from content streams
+    const textItems = []; // { x, y, text, fontSize }
+
+    for (const content of contentStreams) {
+      let currentX = 0, currentY = 0;
+      let lineStartX = 0, lineStartY = 0;
+      let currentFontSize = 12;
+
+      const opRegex = /(?:\/([A-Za-z0-9_.-]+)\s+([\d.]+)\s+Tf)|(?:([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+Tm)|(?:([\d.-]+)\s+([\d.-]+)\s+Td)|(?:([\d.-]+)\s+([\d.-]+)\s+TD)|(?:T\*)|(?:\(((?:\\\\|\\\(|\\\)|[^)])*)\)\s*Tj)|(?:<([0-9a-fA-F]+)>\s*Tj)|(?:\[([\s\S]*?)\]\s*TJ)/g;
+
+      let op;
+      while ((op = opRegex.exec(content)) !== null) {
+        if (op[1] && op[2]) {
+          currentFontSize = parseFloat(op[2]);
+        } else if (op[3]) {
+          const e = parseFloat(op[7]);
+          const f = parseFloat(op[8]);
+          currentX = e;
+          currentY = f;
+          lineStartX = e;
+          lineStartY = f;
+        } else if (op[9]) {
+          currentX = lineStartX + parseFloat(op[9]);
+          currentY = lineStartY + parseFloat(op[10]);
+          lineStartX = currentX;
+          lineStartY = currentY;
+        } else if (op[11]) {
+          currentX = lineStartX + parseFloat(op[11]);
+          currentY = lineStartY + parseFloat(op[12]);
+          lineStartX = currentX;
+          lineStartY = currentY;
+        } else if (op[0].trim() === 'T*') {
+          currentX = lineStartX;
+          currentY = lineStartY - currentFontSize * 1.2;
+          lineStartY = currentY;
+        } else if (op[13] !== undefined) {
+          const raw = op[13].replace(/\\([()\\])/g, '$1');
+          const decoded = decodePdfChars(raw);
+          if (decoded) {
+            textItems.push({ x: currentX, y: currentY, text: decoded, fontSize: currentFontSize });
+          }
+        } else if (op[14] !== undefined) {
+          const hexStr = op[14];
+          let raw = '';
+          for (let i = 0; i < hexStr.length; i += 2) {
+            raw += String.fromCharCode(parseInt(hexStr.substr(i, 2), 16));
+          }
+          const decoded = decodePdfChars(raw);
+          if (decoded) {
+            textItems.push({ x: currentX, y: currentY, text: decoded, fontSize: currentFontSize });
+          }
+        } else if (op[15] !== undefined) {
+          const inner = op[15];
+          const elemRegex = /(?:\(((?:\\\\|\\\(|\\\)|[^)])*)\))|(?:<([0-9a-fA-F]+)>)|(?:([-\d.]+))/g;
+          let elem;
+          let tjStr = '';
+          while ((elem = elemRegex.exec(inner)) !== null) {
+            if (elem[1] !== undefined) {
+              tjStr += decodePdfChars(elem[1].replace(/\\([()\\])/g, '$1'));
+            } else if (elem[2] !== undefined) {
+              const hexStr = elem[2];
+              let raw = '';
+              for (let i = 0; i < hexStr.length; i += 2) {
+                raw += String.fromCharCode(parseInt(hexStr.substr(i, 2), 16));
+              }
+              tjStr += decodePdfChars(raw);
+            } else if (elem[3] !== undefined) {
+              const shift = parseFloat(elem[3]);
+              if (shift < -200) {
+                tjStr += ' ';
+              }
+            }
+          }
+          if (tjStr.trim()) {
+            textItems.push({ x: currentX, y: currentY, text: tjStr, fontSize: currentFontSize });
+          }
+        }
+      }
+    }
+
+    // Group items by Y coordinate into logical lines
+    const lineBuckets = [];
+    for (const item of textItems) {
+      let bucket = lineBuckets.find((b) => Math.abs(b.y - item.y) <= 3.5);
+      if (!bucket) {
+        bucket = { y: item.y, items: [] };
+        lineBuckets.push(bucket);
+      }
+      bucket.items.push(item);
+    }
+
+    // Sort lines top to bottom (descending Y)
+    lineBuckets.sort((a, b) => b.y - a.y);
+
+    let combinedLines = lineBuckets.map((b) => {
+      b.items.sort((a, b) => a.x - b.x);
+      let lineText = '';
+      for (let i = 0; i < b.items.length; i++) {
+        lineText += b.items[i].text;
+      }
+      return lineText.replace(/\s+/g, ' ').trim();
+    }).filter(Boolean);
+
     let parsedText = '';
+    // Safe pdf-parse integration for uncorrupted / standard PDF structures
     try {
       const pdfParse = require('pdf-parse');
       const parsed = await pdfParse(fileBuffer);
-      parsedText = parsed.text || '';
-    } catch (parseErr) {
-      parsedText = '';
-    }
+      if (parsed?.text) {
+        parsedText = parsed.text;
+        const parseLines = parsedText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        combinedLines = [...combinedLines, ...parseLines];
+      }
+    } catch {}
 
-    // Extract potential identifiers using regex
-    const certIdMatch = parsedText.match(/CERT-\d{4}-\d{6}/i);
-    const rollNoMatch = parsedText.match(/\b\d{4}-[A-Z]{2,5}-\d{2,4}\b/i) || parsedText.match(/Roll\s*(?:Number|No\.?)?:?\s*([A-Za-z0-9-]+)/i);
-    const cgpaMatch = parsedText.match(/(\d+\.\d{2})\s*(?:CGPA|\/|out of|\b)/i) || parsedText.match(/CGPA:?\s*(\d+\.\d{2})/i);
-    const nameMatch = parsedText.match(/certif(?:y|ies)\s+that\s+([A-Za-z\s.]+?)(?:\s+has|\s+bearing|\s+Roll|\n|$)/i);
+    const lines = combinedLines;
+    const fullText = (combinedLines.join('\n') + '\n' + parsedText).trim();
 
+    // 4. Extract identifiers and fields strictly from uploaded document
+    // Certificate ID
+    const certIdMatch = fullText.match(/CERT-\d{4}-\d{6}/i);
     const extractedCertId = certIdMatch ? certIdMatch[0].toUpperCase() : null;
-    const extractedRollNo = rollNoMatch ? (rollNoMatch[1] || rollNoMatch[0]).trim() : null;
-    const extractedCgpa = cgpaMatch ? (cgpaMatch[1] || cgpaMatch[0]).trim() : null;
-    const extractedName = nameMatch ? nameMatch[1].trim() : null;
 
-    // 3. Check exact hash in database
-    const exactMatchCert = await certificateRepository.findByHash(documentHash);
-
-    if (exactMatchCert) {
-      return {
-        isMatch: true,
-        status: 'VERIFIED',
-        documentHash: `0x${documentHash}`,
-        onChainHash: `0x${exactMatchCert.certificate_hash.toLowerCase()}`,
-        studentName: exactMatchCert.student_name_snapshot,
-        rollNumber: exactMatchCert.roll_number_snapshot,
-        course: exactMatchCert.course_snapshot,
-        institution: exactMatchCert.institution_name,
-        department: exactMatchCert.department_snapshot,
-        cgpa: exactMatchCert.cgpa_snapshot,
-        grade: exactMatchCert.grade_snapshot,
-        graduationYear: exactMatchCert.graduation_year_snapshot,
-        certificateId: exactMatchCert.certificate_id,
-        issueDate: exactMatchCert.issue_date,
-        canonicalRecord: {
-          studentName: exactMatchCert.student_name_snapshot,
-          rollNumber: exactMatchCert.roll_number_snapshot,
-          course: exactMatchCert.course_snapshot,
-          institution: exactMatchCert.institution_name,
-          cgpa: exactMatchCert.cgpa_snapshot,
-          grade: exactMatchCert.grade_snapshot,
-          graduationYear: exactMatchCert.graduation_year_snapshot,
-          certificateId: exactMatchCert.certificate_id,
-          hash: `0x${exactMatchCert.certificate_hash.toLowerCase()}`,
-        },
-      };
+    // Student Name
+    let extractedName = null;
+    const preambleIdx = lines.findIndex((l) => /This\s+is\s+to\s+certify\s+that/i.test(l));
+    if (preambleIdx !== -1 && lines[preambleIdx + 1]) {
+      const candidateLine = lines[preambleIdx + 1].trim();
+      if (!/^(?:University\s+)?Roll|having|prescribed|admitted/i.test(candidateLine)) {
+        extractedName = candidateLine;
+      }
+    }
+    if (!extractedName) {
+      const nameMatch =
+        fullText.match(/This\s+is\s+to\s+certify\s+that\s*[\r\n]+\s*([^\r\n]+?)(?=\s*[\r\n]+\s*(?:University\s+)?Roll|\s*[\r\n]+\s*having|\s*$)/i) ||
+        fullText.match(/This\s+is\s+to\s+certify\s+that\s*[\r\n]+\s*([^\r\n]+)/i) ||
+        fullText.match(/certif(?:y|ies)\s+that\s*[\r\n]+\s*([^\r\n]+)/i) ||
+        fullText.match(/certif(?:y|ies)\s+that\s+([A-Za-z\s.'-]+?)(?=\s+(?:bearing|having|with\s+roll|prescribed|University\s+Roll|Roll\s+No)|\s*[\r\n])/i);
+      if (nameMatch) {
+        extractedName = nameMatch[1].replace(/\s+/g, ' ').trim();
+      }
+    }
+    if (extractedName) {
+      extractedName = extractedName.replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s+/g, ' ').trim();
+      if (extractedName.length < 2 || /^(?:This|Certificate|Official|Degree|University)/i.test(extractedName)) {
+        extractedName = null;
+      }
     }
 
-    // 4. If exact hash did not match, check if we can locate canonical record by extracted Certificate ID or Roll Number
-    let canonicalCert = null;
-    if (extractedCertId) {
+    // Roll Number
+    let extractedRollNo = null;
+    const rollNoMatch =
+      fullText.match(/University\s*Roll\s*Number:\s*([A-Za-z0-9-]+)/i) ||
+      fullText.match(/Roll\s*(?:Number|No\.?)?:?\s*([A-Za-z0-9-]+)/i) ||
+      fullText.match(/\b\d{4}-[A-Z0-9]{2,6}-\d{2,4}\b/i);
+    if (rollNoMatch) {
+      extractedRollNo = (rollNoMatch[1] || rollNoMatch[0]).trim();
+    }
+
+    // Course Name
+    let extractedCourse = null;
+    const degreeIdx = lines.findIndex((l) => /admitted\s+to\s+the\s+degree\s+of/i.test(l) || /degree\s+of/i.test(l));
+    if (degreeIdx !== -1 && lines[degreeIdx + 1] && !/Academic\s+Evaluation/i.test(lines[degreeIdx + 1])) {
+      extractedCourse = lines[degreeIdx + 1].trim();
+    }
+    if (!extractedCourse) {
+      const courseMatch =
+        fullText.match(/admitted\s+to\s+the\s+degree\s+of\s*[\r\n]+\s*([^\r\n]+)/i) ||
+        fullText.match(/degree\s+of\s*[\r\n]+\s*([^\r\n]+)/i) ||
+        fullText.match(/(Bachelor\s+of\s+[A-Za-z\s]+|Master\s+of\s+[A-Za-z\s]+|Doctor\s+of\s+[A-Za-z\s]+|B\.E\.\s+[A-Za-z\s]+|B\.Tech\s+[A-Za-z\s]+)/i);
+      if (courseMatch) extractedCourse = courseMatch[1].replace(/\s+/g, ' ').trim();
+    }
+
+    // Department Name
+    let extractedDepartment = null;
+    const deptMatch =
+      fullText.match(/prescribed\s+by\s+the\s+([^,]+?)(?:,\s*has|\s*department|\n|$)/i) ||
+      fullText.match(/Department\s+of\s+([A-Za-z\s]+?)(?:,|\n|$)/i);
+    if (deptMatch) {
+      extractedDepartment = deptMatch[1].replace(/\s+/g, ' ').trim();
+    }
+
+    // CGPA
+    let extractedCgpa = null;
+    const cgpaMatch =
+      fullText.match(/Academic\s+Evaluation:\s*(\d+(?:\.\d+)?)\s*CGPA/i) ||
+      fullText.match(/(\d+\.\d{1,2})\s*CGPA/i) ||
+      fullText.match(/CGPA:?\s*(\d+(?:\.\d+)?)/i) ||
+      fullText.match(/(\d+\.\d{2})\s*(?:out of|\/|\b)/i);
+    if (cgpaMatch) {
+      const rawCgpaNum = (cgpaMatch[1] || cgpaMatch[0]).trim();
+      extractedCgpa = rawCgpaNum.includes('CGPA') ? rawCgpaNum : `${rawCgpaNum} CGPA`;
+    }
+
+    // Cohort (Full range e.g. "2022 – 2026", "2023 – 2027", "2022 – 2027")
+    let extractedCohort = null;
+    const cohortMatch =
+      fullText.match(/Cohort:\s*(\d{4}\s*[-–—]\s*\d{4})/i) ||
+      fullText.match(/Cohort:?\s*(\d{4}\s*[-–—]\s*\d{4})/i);
+    if (cohortMatch) {
+      extractedCohort = cohortMatch[1].replace(/\s*[-–—]\s*/, ' – ').replace(/\s+/g, ' ').trim();
+    }
+
+    // Graduation Year (end year of cohort or explicit)
+    let extractedGradYear = null;
+    const gradYearMatch =
+      fullText.match(/Graduation\s*Year:?\s*(\d{4})/i) ||
+      fullText.match(/Cohort:\s*\d{4}\s*[-–—]\s*(\d{4})/i) ||
+      fullText.match(/Cohort:?\s*\d{4}\s*[-–—]\s*(\d{4})/i) ||
+      (extractedCohort ? extractedCohort.match(/\b(\d{4})$/)?.[1] : null);
+    if (gradYearMatch) {
+      extractedGradYear = (typeof gradYearMatch === 'string' ? gradYearMatch : gradYearMatch[1]).trim();
+    }
+
+    // Institution
+    let extractedInstitution = null;
+    const instMatch =
+      fullText.match(/^([A-Z\s]+)\n\s*AUTONOMOUS UNIVERSITY REGISTRY/im) ||
+      fullText.match(/([A-Z\s]{4,})\n\s*AUTONOMOUS UNIVERSITY REGISTRY/i);
+    if (instMatch) {
+      extractedInstitution = instMatch[1].replace(/\s+/g, ' ').trim();
+    } else if (lines.length > 0 && /INSTITUTE|UNIVERSITY|COLLEGE/i.test(lines[0])) {
+      extractedInstitution = lines[0].replace(/\s+/g, ' ').trim();
+    }
+
+    // Date of Issue
+    let extractedIssueDate = null;
+    const dateMatch =
+      fullText.match(/Date\s+of\s+Issue:\s*([A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|[^\r\n,]+,?\s*\d{4}|[^\r\n]+)/i);
+    if (dateMatch) {
+      extractedIssueDate = dateMatch[1].replace(/\s+/g, ' ').trim();
+    }
+    if (!extractedIssueDate) {
+      const dateLine = lines.find((l) => /Date\s+of\s+Issue:/i.test(l));
+      if (dateLine) {
+        extractedIssueDate = dateLine.replace(/Date\s+of\s+Issue:\s*/i, '').replace(/\s+/g, ' ').trim();
+      }
+    }
+
+    // Issuing Authority
+    let extractedAuthority = null;
+    const authIdx = lines.findIndex((l) => /Date\s+of\s+Issue:/i.test(l));
+    if (authIdx !== -1 && lines[authIdx - 1]) {
+      extractedAuthority = lines[authIdx - 1].replace(/\s+/g, ' ').trim();
+    } else {
+      const authMatch = fullText.match(/(Office\s+of\s+the\s+Registrar|[A-Za-z\s]+Registrar|[A-Za-z\s]+Dean|[A-Za-z\s]+Controller\s+of\s+Examinations)/i);
+      if (authMatch) extractedAuthority = authMatch[1].replace(/\s+/g, ' ').trim();
+    }
+
+    const extractedFields = {
+      certificateId: extractedCertId,
+      studentName: extractedName,
+      rollNumber: extractedRollNo,
+      course: extractedCourse,
+      department: extractedDepartment,
+      cgpa: extractedCgpa,
+      cohort: extractedCohort,
+      graduationYear: extractedGradYear,
+      institution: extractedInstitution,
+      issueDate: extractedIssueDate,
+      issuingAuthority: extractedAuthority,
+    };
+
+    // 5. Locate canonical certificate record in PostgreSQL
+    let canonicalCert = await certificateRepository.findByHash(documentHash);
+
+    if (!canonicalCert && extractedCertId) {
       canonicalCert = await certificateRepository.findByCertificateId(extractedCertId);
     }
+
     if (!canonicalCert && extractedRollNo) {
       const studentProfile = await db.query(
         'SELECT id FROM student_profiles WHERE roll_number = $1;',
@@ -558,49 +872,271 @@ const certificateService = {
       }
     }
 
-    if (canonicalCert) {
+    // 6. If no certificate found in database at all
+    if (!canonicalCert) {
       return {
         isMatch: false,
-        status: 'TAMPERED',
+        status: 'UNREGISTERED',
         documentHash: `0x${documentHash}`,
-        onChainHash: `0x${canonicalCert.certificate_hash.toLowerCase()}`,
-        studentName: extractedName || canonicalCert.student_name_snapshot,
-        rollNumber: extractedRollNo || canonicalCert.roll_number_snapshot,
-        course: canonicalCert.course_snapshot,
-        institution: canonicalCert.institution_name,
-        department: canonicalCert.department_snapshot,
-        cgpa: extractedCgpa || canonicalCert.cgpa_snapshot,
-        onChainCgpa: canonicalCert.cgpa_snapshot,
-        grade: canonicalCert.grade_snapshot,
-        graduationYear: canonicalCert.graduation_year_snapshot,
-        certificateId: canonicalCert.certificate_id,
-        tamperedFields: extractedCgpa && String(extractedCgpa) !== String(canonicalCert.cgpa_snapshot) ? ['cgpa'] : ['documentHash'],
-        canonicalRecord: {
-          studentName: canonicalCert.student_name_snapshot,
-          rollNumber: canonicalCert.roll_number_snapshot,
-          course: canonicalCert.course_snapshot,
-          institution: canonicalCert.institution_name,
-          cgpa: canonicalCert.cgpa_snapshot,
-          grade: canonicalCert.grade_snapshot,
-          graduationYear: canonicalCert.graduation_year_snapshot,
-          certificateId: canonicalCert.certificate_id,
-          hash: `0x${canonicalCert.certificate_hash.toLowerCase()}`,
-        },
+        onChainHash: null,
+        isHashMatch: false,
+        tamperedFields: [],
+        fieldComparison: null,
+        studentName: extractedName,
+        rollNumber: extractedRollNo,
+        course: extractedCourse,
+        department: extractedDepartment,
+        institution: extractedInstitution,
+        cgpa: extractedCgpa,
+        cohort: extractedCohort,
+        graduationYear: extractedGradYear,
+        certificateId: extractedCertId,
+        issueDate: extractedIssueDate,
+        issuingAuthority: extractedAuthority,
+        grade: null,
+        message: 'Document cryptographic hash and serial ID were not found in the official CertiChain registry.',
+        extractedFields,
+        canonicalRecord: null,
+        blockchain: null,
       };
     }
 
-    // 5. Unregistered / Unknown document
+    // 7. Normalization helpers for comparison
+    const normalizeText = (val) => {
+      if (!val) return '';
+      return String(val).trim().replace(/\s+/g, ' ').toLowerCase();
+    };
+
+    const normalizeCohort = (val) => {
+      if (!val) return '';
+      return String(val).replace(/[-–—]/g, '-').replace(/\s+/g, '').trim();
+    };
+
+    const normalizeDate = (val) => {
+      if (!val) return null;
+      const d = val instanceof Date ? val : new Date(val);
+      if (isNaN(d.getTime())) return null;
+      return d.toISOString().slice(0, 10);
+    };
+
+    const formatDisplayDate = (val) => {
+      if (!val) return null;
+      const d = val instanceof Date ? val : new Date(val);
+      if (isNaN(d.getTime())) return String(val);
+      return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+    };
+
+    const canonicalCohort = canonicalCert.admission_year_snapshot && canonicalCert.graduation_year_snapshot
+      ? `${canonicalCert.admission_year_snapshot} – ${canonicalCert.graduation_year_snapshot}`
+      : (canonicalCert.graduation_year_snapshot ? `${canonicalCert.graduation_year_snapshot - 4} – ${canonicalCert.graduation_year_snapshot}` : null);
+
+    const compareField = (uploadedVal, canonicalVal, type = 'text') => {
+      if (uploadedVal === null || uploadedVal === undefined || uploadedVal === '') {
+        return {
+          uploaded: null,
+          canonical: canonicalVal || null,
+          status: 'NOT_EXTRACTED',
+        };
+      }
+
+      if (canonicalVal === null || canonicalVal === undefined || canonicalVal === '') {
+        return {
+          uploaded: uploadedVal,
+          canonical: null,
+          status: 'NOT_EXTRACTED',
+        };
+      }
+
+      let matches = false;
+      if (type === 'numeric') {
+        const uNum = parseFloat(uploadedVal);
+        const cNum = parseFloat(canonicalVal);
+        matches = !isNaN(uNum) && !isNaN(cNum) ? Math.abs(uNum - cNum) < 0.001 : normalizeText(uploadedVal) === normalizeText(canonicalVal);
+      } else if (type === 'cohort') {
+        matches = normalizeCohort(uploadedVal) === normalizeCohort(canonicalVal);
+      } else if (type === 'date') {
+        const uDate = normalizeDate(uploadedVal);
+        const cDate = normalizeDate(canonicalVal);
+        matches = uDate && cDate ? uDate === cDate : normalizeText(uploadedVal) === normalizeText(canonicalVal);
+      } else {
+        matches = normalizeText(uploadedVal) === normalizeText(canonicalVal);
+      }
+
+      return {
+        uploaded: uploadedVal,
+        canonical: canonicalVal,
+        status: matches ? 'MATCH' : 'MISMATCH',
+      };
+    };
+
+    // 8. Construct structured field-level comparison
+    const fieldComparison = {
+      certificateId: compareField(extractedFields.certificateId, canonicalCert.certificate_id),
+      studentName: compareField(extractedFields.studentName, canonicalCert.student_name_snapshot),
+      rollNumber: compareField(extractedFields.rollNumber, canonicalCert.roll_number_snapshot),
+      course: compareField(extractedFields.course, canonicalCert.course_snapshot),
+      department: compareField(extractedFields.department, canonicalCert.department_snapshot),
+      cgpa: compareField(extractedFields.cgpa, canonicalCert.cgpa_snapshot, 'numeric'),
+      cohort: compareField(extractedFields.cohort, canonicalCohort, 'cohort'),
+      graduationYear: compareField(extractedFields.graduationYear, canonicalCert.graduation_year_snapshot ? String(canonicalCert.graduation_year_snapshot) : null),
+      institution: compareField(extractedFields.institution, canonicalCert.institution_name),
+      issueDate: compareField(extractedFields.issueDate, canonicalCert.issue_date ? formatDisplayDate(canonicalCert.issue_date) : null, 'date'),
+      issuingAuthority: compareField(extractedFields.issuingAuthority, canonicalCert.issuing_authority),
+    };
+
+    const tamperedFields = Object.keys(fieldComparison).filter(
+      (key) => fieldComparison[key].status === 'MISMATCH'
+    );
+
+    // 9. Query DB blockchain transaction record
+    const txs = await blockchainTransactionRepository.findByCertificateId(canonicalCert.id);
+    const confirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && tx.tx_type === 'ISSUE') || txs?.[0] || null;
+
+    // 10. Query live smart contract record via blockchainService
+    let onChainRecord = null;
+    let rpcError = null;
+    try {
+      onChainRecord = await blockchainService.getOnChainCertificate(canonicalCert.certificate_id);
+    } catch (err) {
+      rpcError = err;
+      onChainRecord = null;
+    }
+
+    // 11. Verify Issuer authorization if on-chain record exists
+    let issuerAuth = { isAuthorized: false, role: 'UNKNOWN', ownerAddress: null };
+    if (onChainRecord && onChainRecord.issuerWallet && onChainRecord.status !== 0) {
+      try {
+        issuerAuth = await blockchainService.verifyIssuerWallet(onChainRecord.issuerWallet);
+      } catch (err) {
+        issuerAuth = { isAuthorized: false, role: 'ERROR', error: err.message };
+      }
+    }
+
+    // 12. Compare uploaded document hash against actual on-chain hash
+    let hashComparison = { matches: false, onChainNormalized: '', dbNormalized: '' };
+    if (onChainRecord && onChainRecord.certificateHash && onChainRecord.status !== 0) {
+      try {
+        hashComparison = blockchainService.compareCertificateHashes(
+          onChainRecord.certificateHash,
+          documentHash
+        );
+      } catch {
+        hashComparison = { matches: false, onChainNormalized: '', dbNormalized: '' };
+      }
+    }
+
+    // Local registry hash check
+    const isLocalHashMatch = canonicalCert.certificate_hash
+      ? documentHash === canonicalCert.certificate_hash.toLowerCase().replace(/^0x/, '')
+      : false;
+    const isLocalRecordMatch = isLocalHashMatch && tamperedFields.length === 0;
+
+    // 13. Deterministic Verdict Logic
+    let status = 'UNREGISTERED';
+    let isMatch = false;
+    let message = '';
+
+    if (rpcError && !onChainRecord) {
+      status = 'BLOCKCHAIN_UNAVAILABLE';
+      isMatch = false;
+      message = 'The blockchain verification network is currently unavailable. The certificate registry was found locally, but live on-chain verification could not be completed.';
+    } else if (canonicalCert.status === 'REVOKED' || (onChainRecord && onChainRecord.status === 2)) {
+      status = 'REVOKED';
+      isMatch = false;
+      message = 'Certificate has been revoked by the issuing authority and is no longer active.';
+    } else if (onChainRecord && onChainRecord.status === 1) {
+      // On-chain status is ISSUED
+      if (!hashComparison.matches) {
+        status = 'TAMPERED';
+        isMatch = false;
+        message = 'Critical Security Alert: Document cryptographic SHA-256 hash does not match the immutable smart contract anchor.';
+        if (!tamperedFields.includes('documentHash')) {
+          tamperedFields.unshift('documentHash');
+        }
+      } else if (!issuerAuth.isAuthorized) {
+        status = 'TAMPERED';
+        isMatch = false;
+        message = 'On-chain certificate was registered by an unauthorized issuer wallet.';
+      } else if (tamperedFields.length > 0) {
+        status = 'TAMPERED';
+        isMatch = false;
+        message = 'Extracted document attributes do not match the official canonical snapshot.';
+      } else {
+        status = 'VERIFIED';
+        isMatch = true;
+        message = 'Document matches on-chain smart contract anchor and canonical records (100% Integrity Match).';
+      }
+    } else {
+      // On-chain status is 0 (NOT_FOUND) or unissued
+      status = 'UNREGISTERED';
+      isMatch = false;
+      message = canonicalCert.status === 'APPROVED'
+        ? 'Certificate is approved in university records but pending live on-chain blockchain registration.'
+        : 'Certificate was not found on the blockchain ledger.';
+    }
+
+    // 14. Build clean, sanitized response payload (Strictly exclude sensitive internal UUIDs, DB paths, credentials)
     return {
-      isMatch: false,
-      status: 'UNREGISTERED',
+      isMatch,
+      status,
       documentHash: `0x${documentHash}`,
-      onChainHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
-      studentName: extractedName || 'Unregistered Document',
-      rollNumber: extractedRollNo || 'UNKNOWN',
-      course: 'Unregistered Document',
-      institution: 'Unverified / Unknown',
-      cgpa: extractedCgpa || '—',
-      message: 'Document cryptographic hash was not found in the official CertiChain registry.',
+      onChainHash: (onChainRecord && onChainRecord.certificateHash && onChainRecord.status !== 0) ? onChainRecord.certificateHash : null,
+      isHashMatch: hashComparison.matches,
+      tamperedFields,
+      fieldComparison,
+      extractedFields,
+      studentName: extractedFields.studentName,
+      rollNumber: extractedFields.rollNumber,
+      course: extractedFields.course,
+      department: extractedFields.department,
+      institution: extractedFields.institution,
+      cgpa: extractedFields.cgpa,
+      cohort: extractedFields.cohort,
+      graduationYear: extractedFields.graduationYear,
+      certificateId: extractedFields.certificateId || canonicalCert.certificate_id,
+      issueDate: extractedFields.issueDate,
+      issuingAuthority: extractedFields.issuingAuthority,
+      grade: canonicalCert.grade_snapshot,
+      message,
+      localRegistryCheck: {
+        matches: isLocalRecordMatch,
+        hashMatches: isLocalHashMatch,
+        status: isLocalRecordMatch ? 'LOCAL_REGISTRY_MATCH' : 'LOCAL_REGISTRY_MISMATCH',
+      },
+      canonicalRecord: {
+        certificateId: canonicalCert.certificate_id,
+        studentName: canonicalCert.student_name_snapshot,
+        rollNumber: canonicalCert.roll_number_snapshot,
+        course: canonicalCert.course_snapshot,
+        department: canonicalCert.department_snapshot,
+        institution: canonicalCert.institution_name,
+        cgpa: canonicalCert.cgpa_snapshot,
+        grade: canonicalCert.grade_snapshot,
+        cohort: canonicalCohort,
+        graduationYear: canonicalCert.graduation_year_snapshot ? String(canonicalCert.graduation_year_snapshot) : null,
+        issueDate: canonicalCert.issue_date ? formatDisplayDate(canonicalCert.issue_date) : null,
+        issuingAuthority: canonicalCert.issuing_authority,
+        hash: canonicalCert.certificate_hash ? `0x${canonicalCert.certificate_hash.toLowerCase()}` : null,
+      },
+      blockchain: {
+        status: rpcError ? 'BLOCKCHAIN_UNAVAILABLE' : (onChainRecord ? onChainRecord.statusName : 'NOT_FOUND'),
+        statusCode: rpcError ? null : (onChainRecord ? onChainRecord.status : 0),
+        network: 'Hardhat Local',
+        chainId: blockchainService.expectedChainId || 31337,
+        contractAddress: blockchainService.contractAddress || config.blockchain.contractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+        transactionHash: confirmedTx?.transaction_hash || null,
+        blockNumber: confirmedTx?.block_number ? Number(confirmedTx.block_number) : null,
+        confirmations: confirmedTx?.confirmations !== null && confirmedTx?.confirmations !== undefined ? Number(confirmedTx.confirmations) : (confirmedTx ? 1 : 0),
+        issuerWallet: onChainRecord?.issuerWallet || canonicalCert.institution_wallet || null,
+        isIssuerAuthorized: issuerAuth.isAuthorized,
+        issuerRole: issuerAuth.role,
+        onChainHash: (onChainRecord && onChainRecord.certificateHash && onChainRecord.status !== 0) ? onChainRecord.certificateHash : null,
+        isHashMatch: hashComparison.matches,
+        issuedAt: onChainRecord?.issuedAt ? new Date(onChainRecord.issuedAt * 1000).toISOString() : null,
+        revokedAt: onChainRecord?.revokedAt ? new Date(onChainRecord.revokedAt * 1000).toISOString() : null,
+        confirmedAt: confirmedTx?.confirmed_at || confirmedTx?.created_at || null,
+        error: rpcError?.code || null,
+      },
     };
   },
 

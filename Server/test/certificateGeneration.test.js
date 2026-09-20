@@ -6,10 +6,10 @@ const fs = require('fs/promises');
 const path = require('path');
 const jwt = require('jsonwebtoken');
 const { PDFDocument } = require('pdf-lib');
-const pdfParse = require('pdf-parse');
 const app = require('../src/app');
 const config = require('../src/config/env');
 const db = require('../src/config/db');
+const blockchainService = require('../src/services/blockchainService');
 
 let server;
 let baseUrl;
@@ -514,7 +514,31 @@ test('Certificate Generation and PDF Issuance Integration Suite (Phase 5)', asyn
 
   // 8. Cryptographic PDF Document Inspection (/api/certificates/inspect)
   await t.test('8. Cryptographic PDF Document Inspection (/api/certificates/inspect)', async (st) => {
+    const originalGetOnChain = blockchainService.getOnChainCertificate;
+    const originalVerifyIssuer = blockchainService.verifyIssuerWallet;
+
+    st.afterEach(() => {
+      blockchainService.getOnChainCertificate = originalGetOnChain;
+      blockchainService.verifyIssuerWallet = originalVerifyIssuer;
+    });
+
     await st.test('Inspect authentic certificate PDF returns 200 VERIFIED match', async () => {
+      blockchainService.getOnChainCertificate = async (certId) => ({
+        certificateId: certId,
+        certificateHash: `0x${generatedCertHash.toLowerCase()}`,
+        issuerWallet: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
+        issuedAt: Math.floor(Date.now() / 1000),
+        revokedAt: 0,
+        status: 1,
+        statusName: 'ISSUED',
+      });
+
+      blockchainService.verifyIssuerWallet = async () => ({
+        isAuthorized: true,
+        role: 'AUTHORIZED_ISSUER',
+        ownerAddress: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
+      });
+
       // Download generated PDF to inspect
       const downloadRes = await fetch(`${baseUrl}/api/certificates/${generatedCertificateId}/download`, {
         headers: { Authorization: `Bearer ${studentToken}` },

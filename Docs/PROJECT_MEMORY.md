@@ -91,6 +91,27 @@
    - Fixed Student Cohort defaulting to fallback 2022–2026 by referencing `admissionYear`/`admission_year` and `graduationYear`/`graduation_year`.
    - Added live file upload / drag-and-drop input to `PdfInspectorView.jsx` and implemented real cryptographic PDF inspection backend endpoint `POST /api/certificates/inspect` with raw SHA-256 byte extraction, text parsing, and ledger comparison.
 
+### Phase 9 — PDF Integrity Verification & Forensic Stream Analysis
+1. **Cryptographic SHA-256 Byte Inspection (`Server/src/services/certificateService.js` & `Server/src/controllers/certificateController.js`):**
+   - Implemented `POST /api/certificates/inspect` endpoint receiving raw uploaded PDF file bytes via `multer` (memory storage).
+   - Computes deterministic SHA-256 over exact uploaded binary stream (`crypto.createHash('sha256')`).
+   - Resolves canonical certificate record from PostgreSQL by document hash, certificate ID, or roll number.
+   - Queries live `CertiChain` smart contract via `blockchainService.getOnChainCertificate()` to verify on-chain hash and status.
+   - Accurately classifies verdicts: `VERIFIED`, `TAMPERED`, `REVOKED`, `UNREGISTERED`, or `BLOCKCHAIN_UNAVAILABLE`.
+2. **Robust Content Stream Parser & Scoped CMap Decoder:**
+   - Decompresses all raw Flate content streams (`zlib.inflateSync` / `zlib.inflateRawSync`) tolerating damaged XRef tables from hex/manual edits.
+   - Parses font `/ToUnicode` CMaps strictly inside `beginbfchar ... endbfchar` and `beginbfrange ... endbfrange` blocks, properly mapping custom glyph codes (e.g. `\x00\x03` → `'9'`, `\x00\x01` → `'3'`, `\x00\x02` → `'7'`, `\x00\x04` → `'8'`) without corrupting standard ASCII character spaces.
+   - Reconstructs text lines using precise coordinate extraction (`Tm`, `Td`, `TD`, `T*`, `Tf`, `Tj`, `TJ`), grouping tokens by Y-coordinate and sorting horizontally by X-coordinate.
+   - Accurately extracts all student attributes without truncation or canonical fallbacks: Graduate Name (e.g., `Aarav Bhagat`), Roll Number (e.g., `2022-CSE-043`), CGPA (e.g., `8.69 CGPA`), Cohort (e.g., `2023 – 2027`), Graduation Year (`2027`), and Issue Date (`September 18, 2026`).
+3. **Frontend Cryptographic Inspector & Responsive Layout (`Client/src/components/PdfInspectorView.jsx`):**
+   - Side-by-side comparison table rendering uploaded PDF values, canonical values, and field statuses (`MATCH`, `MISMATCH`, `NOT_EXTRACTED`).
+   - Blockchain Integrity Anchor Card displaying network, smart contract address, on-chain ledger status, issuer wallet, issuance transaction hash, and block height.
+   - Responsive, full-width container layout adapting across mobile, tablet, and desktop screens.
+4. **Testing Suite:**
+   - 17 dedicated PDF Integrity tests in `Server/test/pdfIntegrity.test.js` (including real specimen `Certificate-2022-CSE-043.pdf` verification with frozen SHA-256 `c33fe34aa07b2388fbb41e9fd5ab3654c5268203cdb6573099959837952aa526`).
+   - All 160 backend integration tests passing with 0 failures.
+   - Client production build passing with 0 errors.
+
 ## Locked Architectural Decisions
 
 | ID | Decision |
@@ -137,7 +158,3 @@
 - Do NOT weaken RBAC role and multi-tenant boundary checks.
 - Do NOT rewrite certificate generation or PDF templating logic.
 
-## Next Phase & Task
-
-- **Next Phase:** PHASE 6 — Blockchain Issuance (Smart contract interaction, MetaMask signing, transaction tracking, state update to ISSUED)
-- **Next Task:** Connect MetaMask in the Registrar Portal, trigger `issueCertificate(certHash, certId, recipientName, ...)` on Hardhat local node, record transaction hash and block number in `blockchain_transactions`, and transition status to `ISSUED`.

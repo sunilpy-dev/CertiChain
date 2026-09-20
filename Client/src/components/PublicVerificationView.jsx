@@ -534,6 +534,37 @@ export const PublicVerificationView = () => {
               </div>
             )}
 
+            {result.verdict === 'BLOCKCHAIN_UNAVAILABLE' && (
+              <div className="bg-amber-950 text-white p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-amber-800">
+                <div className="flex items-center gap-4">
+                  <div className="p-3 bg-amber-500/20 border border-amber-400/40 rounded-full text-amber-300 shrink-0">
+                    <Cpu className="w-8 h-8 text-amber-400" />
+                  </div>
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[10px] font-bold uppercase tracking-wider mb-1">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>Blockchain Verification Offline</span>
+                    </div>
+                    <h2 className="font-serif-academic text-xl sm:text-2xl font-bold text-white tracking-tight">
+                      Blockchain Connection Unavailable
+                    </h2>
+                    <p className="text-xs text-amber-200 mt-0.5">
+                      {result.statusMessage}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right self-start md:self-auto border-t md:border-t-0 border-amber-800 pt-3 md:pt-0">
+                  <div className="text-[10px] uppercase font-bold text-amber-300 tracking-wider">
+                    Certificate Serial ID
+                  </div>
+                  <div className="font-mono-crypto text-sm font-bold text-amber-200">
+                    {result.certificateId}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {result.verdict === 'BLOCKCHAIN_RECORD_NOT_FOUND' && (
               <div className="bg-slate-900 text-white p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800">
                 <div className="flex items-center gap-4">
@@ -684,15 +715,19 @@ export const PublicVerificationView = () => {
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2 border-b border-slate-800">
                       <span className="text-slate-400">On-Chain Hash:</span>
                       <div className="flex items-center gap-2">
-                        <span className="text-slate-200 break-all">{result.blockchain?.onChainHash || '0x0000000000000000000000000000000000000000000000000000000000000000'}</span>
-                        {result.blockchain?.onChainHash && (
-                          <button
-                            onClick={() => handleCopy(result.blockchain.onChainHash, 'onChainHash')}
-                            className="text-slate-400 hover:text-white cursor-pointer"
-                            title="Copy on-chain hash"
-                          >
-                            {copiedField === 'onChainHash' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                          </button>
+                        {result.blockchain?.onChainHash && !/^0x0+$/.test(result.blockchain.onChainHash) ? (
+                          <>
+                            <span className="text-slate-200 break-all">{result.blockchain.onChainHash}</span>
+                            <button
+                              onClick={() => handleCopy(result.blockchain.onChainHash, 'onChainHash')}
+                              className="text-slate-400 hover:text-white cursor-pointer"
+                              title="Copy on-chain hash"
+                            >
+                              {copiedField === 'onChainHash' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-slate-400 italic text-[11px]">Not Available</span>
                         )}
                       </div>
                     </div>

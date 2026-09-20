@@ -63,7 +63,11 @@ class BlockchainService {
    */
   getProvider() {
     if (!this.provider) {
-      this.provider = new ethers.JsonRpcProvider(this.rpcUrl);
+      this.provider = new ethers.JsonRpcProvider(
+        this.rpcUrl,
+        { chainId: this.expectedChainId, name: 'hardhat' },
+        { staticNetwork: true }
+      );
     }
     return this.provider;
   }
@@ -203,6 +207,53 @@ class BlockchainService {
    * Read on-chain certificate record from CertiChain smart contract
    * @param {string} certificateId
    * @param {ethers.Contract} [customContract]
+  /**
+   * Classify blockchain RPC and contract errors into structured categories
+   * @param {Error} err
+   * @returns {string} Error category: RPC_CONNECTION_ERROR | RPC_TIMEOUT | CONTRACT_LOOKUP_REVERTED | BLOCKCHAIN_UNAVAILABLE
+   */
+  classifyError(err) {
+    if (!err) return 'BLOCKCHAIN_UNAVAILABLE';
+    const msg = (err.message || '').toLowerCase();
+    const code = err.code || '';
+
+    if (
+      code === 'TIMEOUT' ||
+      code === 'ETIMEDOUT' ||
+      code === 'UND_ERR_CONNECT_TIMEOUT' ||
+      msg.includes('timeout') ||
+      msg.includes('timed out')
+    ) {
+      return 'RPC_TIMEOUT';
+    }
+
+    if (
+      code === 'NETWORK_ERROR' ||
+      code === 'SERVER_ERROR' ||
+      code === 'ECONNREFUSED' ||
+      code === 'ENOTFOUND' ||
+      code === 'BAD_DATA' ||
+      msg.includes('could not detect network') ||
+      msg.includes('connection refused') ||
+      msg.includes('econnrefused') ||
+      msg.includes('failed to fetch') ||
+      msg.includes('network error') ||
+      msg.includes('connect error')
+    ) {
+      return 'RPC_CONNECTION_ERROR';
+    }
+
+    if (code === 'CALL_EXCEPTION' || msg.includes('execution reverted') || msg.includes('revert')) {
+      return 'CONTRACT_LOOKUP_REVERTED';
+    }
+
+    return 'BLOCKCHAIN_UNAVAILABLE';
+  }
+
+  /**
+   * Read on-chain certificate record from CertiChain smart contract
+   * @param {string} certificateId
+   * @param {ethers.Contract} [customContract]
    * @returns {Promise<{ certificateId: string, certificateHash: string, issuerWallet: string, issuedAt: number, revokedAt: number, status: number, statusName: string }>}
    */
   async getOnChainCertificate(certificateId, customContract = null) {
@@ -220,9 +271,11 @@ class BlockchainService {
     try {
       record = await contract.getCertificate(trimmedId);
     } catch (err) {
+      const category = this.classifyError(err);
       const error = new Error(`Failed to query on-chain certificate: ${err.message}`);
-      error.status = 502;
-      error.code = 'CONTRACT_READ_FAILED';
+      error.status = 503;
+      error.code = category;
+      error.originalError = err;
       throw error;
     }
 

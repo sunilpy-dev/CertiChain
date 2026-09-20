@@ -282,7 +282,7 @@ const certificatePdfService = {
     });
 
     // 10. Save and return exact binary PDF bytes
-    const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
+    const pdfBytes = await pdfDoc.save();
     return Buffer.from(pdfBytes);
   },
 };

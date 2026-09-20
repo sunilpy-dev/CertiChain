@@ -285,4 +285,21 @@ test('Public Certificate Verification Suite (Phase 8)', async (t) => {
 
     assert.notStrictEqual(dataA.studentName, dataB.studentName);
   });
+
+  await t.test('8. Distinguishes blockchain RPC unavailable from record not found', async () => {
+    blockchainService.getOnChainCertificate = async () => {
+      const err = new Error('connect ECONNREFUSED 127.0.0.1:8545');
+      err.code = 'ECONNREFUSED';
+      throw err;
+    };
+
+    const res = await fetch(`${baseUrl}/api/certificates/public/verify/${issuedCertId}`);
+    assert.strictEqual(res.status, 200);
+    const data = await res.json();
+
+    assert.strictEqual(data.certificateId, issuedCertId);
+    assert.strictEqual(data.verdict, 'BLOCKCHAIN_UNAVAILABLE');
+    assert.strictEqual(data.blockchain.status, 'BLOCKCHAIN_UNAVAILABLE');
+    assert.strictEqual(data.blockchain.onChainHash, null);
+  });
 });
