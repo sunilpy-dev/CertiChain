@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Search,
   Building,
@@ -23,6 +24,8 @@ import {
   Link2,
   Copy,
   Check,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
@@ -44,8 +47,13 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const [unrecordedTxs, setUnrecordedTxs] = useState({});
   const [feedback, setFeedback] = useState(null);
 
+  // Phase 10.0.2: Wallet Mismatch Modal State
+  const [walletMismatch, setWalletMismatch] = useState(null);
+
   // Student Provisioning Modal State
   const [showProvisionModal, setShowProvisionModal] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [provisionEmailLocal, setProvisionEmailLocal] = useState('');
   const [provisionForm, setProvisionForm] = useState({
     fullName: '',
     email: '',
@@ -207,6 +215,43 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
           throw new Error('Authoritative certificate record or cryptographic hash not found.');
         }
 
+        // Phase 10.0.2: Institutional Issuer-Wallet Enforcement & Mismatch Pre-Check
+        const registeredWallet = cert.institution_wallet;
+        if (!registeredWallet) {
+          setFeedback({
+            type: 'error',
+            message: 'Target institution does not have a registered authorized issuer wallet configured. Please contact the Platform Administrator.',
+          });
+          return;
+        }
+
+        // Pre-check currently connected MetaMask account before initiating gas transaction
+        let connectedAccount = await web3Service.getConnectedAccount();
+        if (!connectedAccount) {
+          try {
+            connectedAccount = await web3Service.connectWallet();
+          } catch (connErr) {
+            setFeedback({
+              type: 'error',
+              message: 'Please connect your MetaMask wallet to proceed with blockchain issuance.',
+            });
+            return;
+          }
+        }
+
+        if (connectedAccount && registeredWallet) {
+          if (connectedAccount.toLowerCase() !== registeredWallet.toLowerCase()) {
+            setWalletMismatch({
+              isOpen: true,
+              registeredWallet,
+              connectedWallet: connectedAccount,
+              certId: cert.certificate_id,
+              requestId: request.id,
+            });
+            return;
+          }
+        }
+
         actualCertId = cert.certificate_id;
 
         console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId}] Calling web3Service.issueCertificate()...`);
@@ -308,12 +353,21 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     setProvisioningLoading(true);
     setFeedback(null);
     try {
-      await api.provisionStudent(provisionForm);
+      const emailDomain = user?.institutionEmailDomain || 'nit.local';
+      const fullEmail = provisionEmailLocal.includes('@')
+        ? provisionEmailLocal.trim().toLowerCase()
+        : `${provisionEmailLocal.trim()}@${emailDomain}`.toLowerCase();
+
+      await api.provisionStudent({
+        ...provisionForm,
+        email: fullEmail,
+      });
       setFeedback({
         type: 'success',
         message: `Student ${provisionForm.fullName} (${provisionForm.rollNumber}) provisioned successfully!`,
       });
       setShowProvisionModal(false);
+      setProvisionEmailLocal('');
       setProvisionForm({
         fullName: '',
         email: '',
@@ -1097,39 +1151,55 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                     type="text"
                     required
                     value={provisionForm.rollNumber}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, rollNumber: e.target.value })}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, rollNumber: e.target.value.toUpperCase() })}
                     placeholder="e.g. 2022-CSE-088"
-                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] font-mono-crypto outline-none"
+                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] font-mono-crypto uppercase outline-none"
                   />
+                  <p className="text-[10px] text-slate-500 mt-0.5">Must contain department code.</p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                    Student Email <span className="text-rose-600">*</span>
+                    Student Institutional Email <span className="text-rose-600">*</span>
                   </label>
-                  <input
-                    type="email"
-                    required
-                    value={provisionForm.email}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, email: e.target.value })}
-                    placeholder="e.g. priya.sharma@student.nit.local"
-                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none"
-                  />
+                  <div className="flex items-center rounded border border-slate-300 bg-white overflow-hidden focus-within:border-[#0B192C]">
+                    <input
+                      type="text"
+                      required
+                      value={provisionEmailLocal}
+                      onChange={(e) => setProvisionEmailLocal(e.target.value)}
+                      placeholder="e.g. priya.sharma"
+                      className="w-full px-3 py-2 text-xs outline-none bg-transparent"
+                    />
+                    <span className="px-2.5 py-2 bg-slate-100 text-slate-600 font-mono-crypto text-xs border-l border-slate-200 select-none whitespace-nowrap">
+                      @{user?.institutionEmailDomain || 'nit.local'}
+                    </span>
+                  </div>
                 </div>
 
                 <div>
                   <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                     Initial Password <span className="text-rose-600">*</span>
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={provisionForm.password}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, password: e.target.value })}
-                    className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] font-mono-crypto outline-none"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={provisionForm.password}
+                      onChange={(e) => setProvisionForm({ ...provisionForm, password: e.target.value })}
+                      className="w-full pl-3 pr-9 py-2 rounded border border-slate-300 focus:border-[#0B192C] font-mono-crypto outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1164,7 +1234,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                     Admission Year
@@ -1196,6 +1266,8 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                   <input
                     type="number"
                     step="0.01"
+                    min="0"
+                    max="10"
                     value={provisionForm.cgpa}
                     onChange={(e) => setProvisionForm({ ...provisionForm, cgpa: parseFloat(e.target.value) || 0 })}
                     className="w-full px-3 py-2 rounded border border-slate-300 focus:border-[#0B192C] outline-none font-bold"
@@ -1578,6 +1650,117 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Phase 10.0.2: Institutional Issuer-Wallet Mismatch Modal */}
+      {walletMismatch?.isOpen && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-amber-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-amber-200">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 bg-amber-100 text-amber-800 rounded">
+                  <AlertTriangle className="w-5 h-5 text-amber-600" />
+                </div>
+                <h3 className="font-serif-academic text-base font-bold text-slate-900">
+                  Issuer Wallet Mismatch Detected
+                </h3>
+              </div>
+              <button
+                onClick={() => setWalletMismatch(null)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Your connected MetaMask account does not match the registered institutional issuer wallet for this institution. Blockchain transactions must originate from the authoritative issuer wallet.
+            </p>
+
+            <div className="space-y-3 text-xs bg-slate-50 p-3.5 rounded border border-slate-200">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Authoritative Institution Wallet (Required)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(walletMismatch.registeredWallet, 'mismatch_reg')}
+                    className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                    title="Copy Required Wallet"
+                  >
+                    {copiedKey === 'mismatch_reg' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="font-mono-crypto text-xs text-emerald-800 font-bold bg-emerald-50/80 p-2 rounded border border-emerald-200 truncate">
+                  {walletMismatch.registeredWallet}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Currently Connected MetaMask Wallet
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(walletMismatch.connectedWallet, 'mismatch_conn')}
+                    className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                    title="Copy Connected Wallet"
+                  >
+                    {copiedKey === 'mismatch_conn' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="font-mono-crypto text-xs text-rose-800 font-bold bg-rose-50/80 p-2 rounded border border-rose-200 truncate">
+                  {walletMismatch.connectedWallet || 'No account connected'}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 rounded border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
+              <strong>Action Required:</strong> Please open your MetaMask extension and switch to the authoritative institutional issuer account shown above, then click <strong>"Retry Verification"</strong>.
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setWalletMismatch(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
+              >
+                Dismiss
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const acc = await web3Service.connectWallet();
+                    if (acc && acc.toLowerCase() === walletMismatch.registeredWallet.toLowerCase()) {
+                      setWalletMismatch(null);
+                      setFeedback({
+                        type: 'success',
+                        message: `MetaMask wallet verified (${acc.slice(0, 8)}...)! You can now proceed with blockchain issuance.`,
+                      });
+                    } else {
+                      setWalletMismatch((prev) => ({
+                        ...prev,
+                        connectedWallet: acc || prev.connectedWallet,
+                      }));
+                      setFeedback({
+                        type: 'error',
+                        message: 'Connected wallet still does not match the registered institutional issuer address.',
+                      });
+                    }
+                  } catch (e) {
+                    setFeedback({ type: 'error', message: e.message || 'Failed to reconnect wallet.' });
+                  }
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
+              >
+                Retry Verification
               </button>
             </div>
           </div>

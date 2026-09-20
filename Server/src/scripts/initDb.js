@@ -72,11 +72,22 @@ CREATE TABLE IF NOT EXISTS institutions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(255) NOT NULL,
     code VARCHAR(50) UNIQUE NOT NULL,
+    email_domain VARCHAR(100),
     address TEXT,
     wallet_address VARCHAR(42) UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Safe migration for existing databases
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns 
+        WHERE table_name = 'institutions' AND column_name = 'email_domain'
+    ) THEN
+        ALTER TABLE institutions ADD COLUMN email_domain VARCHAR(100);
+    END IF;
+END $$;
 
 -- 2. departments
 CREATE TABLE IF NOT EXISTS departments (
@@ -223,14 +234,15 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
 `;
 
 const seedSql = `-- Development Seed Data
-INSERT INTO institutions (id, name, code, address, wallet_address)
+INSERT INTO institutions (id, name, code, email_domain, address, wallet_address)
 VALUES (
     'a0000000-0000-0000-0000-000000000001',
     'National Institute of Technology',
     'NIT-001',
+    'nit.local',
     'Campus Road, Academic City, AC 12345',
     '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
-) ON CONFLICT (code) DO NOTHING;
+) ON CONFLICT (code) DO UPDATE SET email_domain = EXCLUDED.email_domain, wallet_address = EXCLUDED.wallet_address;
 
 INSERT INTO departments (id, institution_id, name, code)
 VALUES 

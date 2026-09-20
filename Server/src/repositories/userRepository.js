@@ -4,7 +4,8 @@ const userRepository = {
   async findById(id) {
     const query = `
       SELECT u.id, u.institution_id, u.department_id, u.role, u.full_name, u.email, u.is_active, u.created_at, u.updated_at,
-             i.name AS institution_name, d.name AS department_name
+             i.name AS institution_name, i.email_domain AS institution_email_domain, i.wallet_address AS institution_wallet_address,
+             d.name AS department_name, d.code AS department_code
       FROM users u
       LEFT JOIN institutions i ON u.institution_id = i.id
       LEFT JOIN departments d ON u.department_id = d.id

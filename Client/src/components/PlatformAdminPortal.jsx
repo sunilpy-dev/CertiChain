@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { ethers } from 'ethers';
 import { api } from '../services/api';
+import { web3Service } from '../services/web3Service';
 import {
   ShieldCheck,
   Building2,
@@ -20,6 +22,14 @@ import {
   BookOpen,
   ChevronRight,
   Sparkles,
+  Eye,
+  EyeOff,
+  Wallet,
+  Globe,
+  Edit3,
+  Copy,
+  Check,
+  AlertTriangle,
 } from 'lucide-react';
 
 export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
@@ -35,9 +45,12 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
 
   // Modal States
   const [showInstitutionModal, setShowInstitutionModal] = useState(false);
+  const [editingInstitution, setEditingInstitution] = useState(null);
+  const [showRotateWarningModal, setShowRotateWarningModal] = useState(false);
   const [institutionForm, setInstitutionForm] = useState({
     name: '',
     code: '',
+    email_domain: '',
     address: '',
     wallet_address: '',
   });
@@ -50,6 +63,8 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
   });
 
   const [showAuthorityModal, setShowAuthorityModal] = useState(false);
+  const [authorityEmailLocal, setAuthorityEmailLocal] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authorityForm, setAuthorityForm] = useState({
     fullName: '',
     email: '',
@@ -59,6 +74,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     departmentId: '',
   });
   const [actionLoading, setActionLoading] = useState(false);
+  const [walletConnecting, setWalletConnecting] = useState(false);
 
   useEffect(() => {
     setActiveTab(currentTab);
@@ -100,18 +116,106 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     fetchData();
   }, []);
 
-  const handleCreateInstitution = async (e) => {
-    e.preventDefault();
+  const handleOpenCreateInstitution = () => {
+    setEditingInstitution(null);
+    setInstitutionForm({
+      name: '',
+      code: '',
+      email_domain: '',
+      address: '',
+      wallet_address: '',
+    });
+    setShowInstitutionModal(true);
+  };
+
+  const handleOpenEditInstitution = (inst) => {
+    setEditingInstitution(inst);
+    setInstitutionForm({
+      name: inst.name || '',
+      code: inst.code || '',
+      email_domain: inst.email_domain || '',
+      address: inst.address || '',
+      wallet_address: inst.wallet_address || '',
+    });
+    setShowInstitutionModal(true);
+  };
+
+  const handleConnectWallet = async () => {
+    setWalletConnecting(true);
+    setFeedback(null);
+    try {
+      const { address } = await web3Service.connectWallet();
+      const checksummed = ethers.getAddress(address);
+      setInstitutionForm((prev) => ({ ...prev, wallet_address: checksummed }));
+      setFeedback({
+        type: 'success',
+        message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected and verified!`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setWalletConnecting(false);
+    }
+  };
+
+  const handleSaveInstitution = async (e) => {
+    if (e) e.preventDefault();
+
+    // Check if rotating existing wallet
+    if (
+      editingInstitution &&
+      editingInstitution.wallet_address &&
+      institutionForm.wallet_address &&
+      editingInstitution.wallet_address.toLowerCase() !== institutionForm.wallet_address.toLowerCase() &&
+      !showRotateWarningModal
+    ) {
+      setShowRotateWarningModal(true);
+      return;
+    }
+
     setActionLoading(true);
     setFeedback(null);
     try {
-      const res = await api.createInstitution(institutionForm);
-      setFeedback({
-        type: 'success',
-        message: `Institution "${res.institution?.name}" (${res.institution?.code}) onboarded successfully!`,
-      });
+      let normalizedWallet = null;
+      if (institutionForm.wallet_address && institutionForm.wallet_address.trim()) {
+        if (!ethers.isAddress(institutionForm.wallet_address.trim())) {
+          throw new Error('Please enter a valid 42-character Ethereum address (0x...).');
+        }
+        normalizedWallet = ethers.getAddress(institutionForm.wallet_address.trim());
+      }
+
+      let normalizedDomain = institutionForm.email_domain.trim().toLowerCase();
+      if (normalizedDomain.startsWith('@')) normalizedDomain = normalizedDomain.substring(1);
+
+      if (editingInstitution) {
+        const res = await api.updateInstitution(editingInstitution.id, {
+          name: institutionForm.name,
+          email_domain: normalizedDomain,
+          address: institutionForm.address,
+          wallet_address: normalizedWallet,
+        });
+        setFeedback({
+          type: 'success',
+          message: res.message || `Institution "${institutionForm.name}" updated successfully!`,
+        });
+      } else {
+        const res = await api.createInstitution({
+          name: institutionForm.name,
+          code: institutionForm.code,
+          email_domain: normalizedDomain,
+          address: institutionForm.address,
+          wallet_address: normalizedWallet,
+        });
+        setFeedback({
+          type: 'success',
+          message: `Institution "${res.institution?.name}" (${res.institution?.code}) onboarded successfully!`,
+        });
+      }
+
       setShowInstitutionModal(false);
-      setInstitutionForm({ name: '', code: '', address: '', wallet_address: '' });
+      setShowRotateWarningModal(false);
+      setEditingInstitution(null);
+      setInstitutionForm({ name: '', code: '', email_domain: '', address: '', wallet_address: '' });
       await fetchData();
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
@@ -144,14 +248,38 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     }
   };
 
+  const handleOpenAuthorityModal = () => {
+    setAuthorityEmailLocal('');
+    setShowPassword(false);
+    const firstInst = institutions[0];
+    const firstInstDepts = departments.filter((d) => d.institution_id === firstInst?.id);
+    setAuthorityForm({
+      fullName: '',
+      email: '',
+      password: 'Password@123',
+      role: 'INSTITUTION_ADMIN',
+      institutionId: firstInst?.id || '',
+      departmentId: firstInstDepts[0]?.id || '',
+    });
+    setShowAuthorityModal(true);
+  };
+
   const handleProvisionAuthority = async (e) => {
     e.preventDefault();
     setActionLoading(true);
     setFeedback(null);
     try {
+      const selectedInst = institutions.find((i) => i.id === authorityForm.institutionId);
+      const domain = selectedInst?.email_domain || 'nit.local';
+      const cleanLocal = authorityEmailLocal.trim().toLowerCase();
+      if (!cleanLocal) {
+        throw new Error('Please enter the local part of the email address.');
+      }
+      const finalEmail = cleanLocal.includes('@') ? cleanLocal : `${cleanLocal}@${domain}`;
+
       const payload = {
         fullName: authorityForm.fullName,
-        email: authorityForm.email,
+        email: finalEmail,
         password: authorityForm.password,
         role: authorityForm.role,
         institutionId: authorityForm.institutionId,
@@ -164,6 +292,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
         message: `${res.message || 'Authority account provisioned successfully!'}`,
       });
       setShowAuthorityModal(false);
+      setAuthorityEmailLocal('');
       setAuthorityForm({
         fullName: '',
         email: '',
@@ -453,7 +582,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
               />
             </div>
             <button
-              onClick={() => setShowInstitutionModal(true)}
+              onClick={handleOpenCreateInstitution}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0B192C] rounded shadow-xs hover:bg-[#1E3E62] transition-colors cursor-pointer self-start sm:self-auto"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -479,31 +608,55 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
                       <tr>
-                        <th className="p-4">Institution Name</th>
+                        <th className="p-4">Institution Name & Domain</th>
                         <th className="p-4">Unique Code</th>
+                        <th className="p-4">Issuer Wallet</th>
                         <th className="p-4">Departments</th>
-                        <th className="p-4">Enrolled Users</th>
-                        <th className="p-4">Onboarded Date</th>
-                        <th className="p-4 text-right">Status</th>
+                        <th className="p-4">Users</th>
+                        <th className="p-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {filteredInstitutions.map((inst) => (
                         <tr key={inst.id} className="hover:bg-slate-50/75 transition-colors">
-                          <td className="p-4 font-bold text-slate-900 flex items-center gap-2">
-                            <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
-                            <span>{inst.name}</span>
+                          <td className="p-4">
+                            <div className="font-bold text-slate-900 flex items-center gap-2">
+                              <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
+                              <span>{inst.name}</span>
+                            </div>
+                            {inst.email_domain ? (
+                              <div className="flex items-center gap-1 text-[11px] text-slate-500 font-mono-crypto mt-0.5 ml-6">
+                                <Globe className="w-3 h-3 text-slate-400" />
+                                <span>@{inst.email_domain}</span>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-amber-600 italic mt-0.5 ml-6">No email domain</div>
+                            )}
                           </td>
                           <td className="p-4 font-mono-crypto font-bold text-[#0B192C]">{inst.code}</td>
+                          <td className="p-4">
+                            {inst.wallet_address ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono-crypto font-bold bg-emerald-50 text-emerald-800 border border-emerald-200" title={inst.wallet_address}>
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span>{inst.wallet_address.slice(0, 6)}...{inst.wallet_address.slice(-4)}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                <span>Not configured</span>
+                              </span>
+                            )}
+                          </td>
                           <td className="p-4 text-slate-700 font-semibold">{inst.departments_count ?? '—'}</td>
                           <td className="p-4 text-slate-700 font-semibold">{inst.users_count ?? '—'}</td>
-                          <td className="p-4 text-slate-500">
-                            {inst.created_at ? new Date(inst.created_at).toLocaleDateString() : '—'}
-                          </td>
                           <td className="p-4 text-right">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-bold whitespace-nowrap bg-emerald-50 text-emerald-800 border border-emerald-200">
-                              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Active
-                            </span>
+                            <button
+                              onClick={() => handleOpenEditInstitution(inst)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0B192C] hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Configure</span>
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -522,22 +675,38 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                             <span>{inst.name}</span>
                           </div>
                           <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
-                            Code: {inst.code}
+                            Code: {inst.code} {inst.email_domain ? `• @${inst.email_domain}` : ''}
                           </div>
                         </div>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Active
-                        </span>
+                        <button
+                          onClick={() => handleOpenEditInstitution(inst)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#0B192C] bg-slate-100 hover:bg-slate-200 rounded border border-slate-300 shrink-0 cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Configure</span>
+                        </button>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
-                        <div>
-                          <span className="text-slate-400 text-[10px] font-bold block uppercase">Departments</span>
-                          <span className="font-bold text-slate-800">{inst.departments_count ?? 0}</span>
+                      <div className="p-2.5 rounded bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400 text-[10px] font-bold uppercase">Issuer Wallet:</span>
+                          {inst.wallet_address ? (
+                            <span className="font-mono-crypto text-[11px] font-bold text-emerald-800">
+                              ✓ {inst.wallet_address.slice(0, 6)}...{inst.wallet_address.slice(-4)}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-amber-700">Not configured</span>
+                          )}
                         </div>
-                        <div>
-                          <span className="text-slate-400 text-[10px] font-bold block uppercase">Total Users</span>
-                          <span className="font-bold text-slate-800">{inst.users_count ?? 0}</span>
+                        <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-200">
+                          <div>
+                            <span className="text-slate-400 text-[10px] font-bold block uppercase">Departments</span>
+                            <span className="font-bold text-slate-800">{inst.departments_count ?? 0}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 text-[10px] font-bold block uppercase">Total Users</span>
+                            <span className="font-bold text-slate-800">{inst.users_count ?? 0}</span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -893,25 +1062,28 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       )}
 
       {/* ======================================================== */}
-      {/* MODAL 1: ONBOARD INSTITUTION */}
+      {/* MODAL 1: ONBOARD / CONFIGURE INSTITUTION */}
       {/* ======================================================== */}
       {showInstitutionModal && (
         <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg border border-slate-300 max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+          <div className="bg-white rounded-lg border border-slate-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <h3 className="font-serif-academic text-base font-bold text-[#0B192C] flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-[#0B192C]" />
-                Onboard Educational Institution
+                {editingInstitution ? 'Configure Institution & Issuer Wallet' : 'Onboard Educational Institution'}
               </h3>
               <button
-                onClick={() => setShowInstitutionModal(false)}
+                onClick={() => {
+                  setShowInstitutionModal(false);
+                  setEditingInstitution(null);
+                }}
                 className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleCreateInstitution} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveInstitution} className="space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Institution Name <span className="text-rose-600">*</span>
@@ -926,18 +1098,43 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Unique Code <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  required
-                  type="text"
-                  value={institutionForm.code}
-                  onChange={(e) => setInstitutionForm({ ...institutionForm, code: e.target.value.toUpperCase() })}
-                  placeholder="e.g. IITB-2026"
-                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto uppercase"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Unique Code <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    disabled={Boolean(editingInstitution)}
+                    value={institutionForm.code}
+                    onChange={(e) => setInstitutionForm({ ...institutionForm, code: e.target.value.toUpperCase() })}
+                    placeholder="e.g. IITB-2026"
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto uppercase disabled:bg-slate-100 disabled:text-slate-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Email Domain <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative flex items-center">
+                    <span className="absolute left-3 text-slate-400 font-mono-crypto">@</span>
+                    <input
+                      required
+                      type="text"
+                      value={institutionForm.email_domain}
+                      onChange={(e) => {
+                        let val = e.target.value.trim().toLowerCase();
+                        if (val.startsWith('@')) val = val.substring(1);
+                        setInstitutionForm({ ...institutionForm, email_domain: val });
+                      }}
+                      placeholder="e.g. iitb.local or iitb.edu"
+                      className="w-full pl-7 pr-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Used to validate Registrar & student emails.</p>
+                </div>
               </div>
 
               <div>
@@ -953,23 +1150,62 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Designated Ethereum Issuer Wallet
-                </label>
+              {/* Institution Issuer Wallet Section */}
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="block font-bold text-[#0B192C] uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <Wallet className="w-4 h-4 text-purple-700" />
+                    <span>Designated Ethereum Issuer Wallet</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleConnectWallet}
+                    disabled={walletConnecting}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-purple-700 hover:bg-purple-800 rounded shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {walletConnecting ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Wallet className="w-3 h-3" />}
+                    <span>Connect & Verify</span>
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  The authoritative Ethereum address that signs blockchain issuance transactions for this institution. Optional during initial onboarding, but mandatory before certificate issuance.
+                </p>
+
                 <input
                   type="text"
                   value={institutionForm.wallet_address}
                   onChange={(e) => setInstitutionForm({ ...institutionForm, wallet_address: e.target.value })}
-                  placeholder="e.g. 0x90F79bf6EB2c4f870365E785982E1f101E93b906"
-                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
+                  placeholder="e.g. 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-purple-700 outline-none font-mono-crypto"
                 />
+
+                <div className="flex items-center justify-between text-[11px] pt-1">
+                  <span className="text-slate-500 font-semibold">Wallet Status:</span>
+                  {institutionForm.wallet_address && ethers.isAddress(institutionForm.wallet_address.trim()) ? (
+                    <span className="font-mono-crypto font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                      <span>✓ Wallet Verified ({institutionForm.wallet_address.slice(0, 6)}...{institutionForm.wallet_address.slice(-4)})</span>
+                    </span>
+                  ) : institutionForm.wallet_address ? (
+                    <span className="text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                      ✕ Invalid EVM Address Format
+                    </span>
+                  ) : (
+                    <span className="text-amber-800 font-semibold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                      Not configured
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setShowInstitutionModal(false)}
+                  onClick={() => {
+                    setShowInstitutionModal(false);
+                    setEditingInstitution(null);
+                  }}
                   className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
                 >
                   Cancel
@@ -977,12 +1213,59 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                 <button
                   type="submit"
                   disabled={actionLoading}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {actionLoading ? 'Onboarding...' : 'Confirm Institution'}
+                  {actionLoading ? 'Saving...' : editingInstitution ? 'Save Changes' : 'Confirm Institution'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* MODAL 1.5: WALLET ROTATION WARNING CONFIRMATION */}
+      {/* ======================================================== */}
+      {showRotateWarningModal && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-amber-300 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2 text-amber-800 pb-2 border-b border-amber-200">
+              <AlertTriangle className="w-6 h-6 text-amber-600 shrink-0" />
+              <h3 className="font-serif-academic text-base font-bold text-slate-900">
+                Confirm Issuer Wallet Rotation
+              </h3>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              You are changing the registered issuer wallet for <span className="font-bold text-slate-900">{editingInstitution?.name}</span>.
+            </p>
+
+            <div className="p-3 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1">
+              <div><span className="font-bold">Previous Wallet:</span> <code className="font-mono text-[10px]">{editingInstitution?.wallet_address}</code></div>
+              <div><span className="font-bold">New Registered Wallet:</span> <code className="font-mono text-[10px]">{institutionForm.wallet_address}</code></div>
+              <p className="pt-1.5 text-slate-600">
+                • The new wallet will be enforced for all future certificate issuances.<br />
+                • Previously issued blockchain certificates remain permanently valid and cryptographically verifiable with their historical on-chain issuer address.
+              </p>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowRotateWarningModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveInstitution(null)}
+                disabled={actionLoading}
+                className="px-4 py-2 text-xs font-bold text-white bg-amber-700 hover:bg-amber-800 rounded shadow-xs disabled:opacity-50 cursor-pointer"
+              >
+                {actionLoading ? 'Updating...' : 'Acknowledge & Confirm Rotation'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1113,30 +1396,71 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
 
               <div>
                 <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Assigned Institution <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  required
+                  value={authorityForm.institutionId}
+                  onChange={(e) => {
+                    const newInstId = e.target.value;
+                    const instDepts = departments.filter((d) => d.institution_id === newInstId);
+                    setAuthorityForm({
+                      ...authorityForm,
+                      institutionId: newInstId,
+                      departmentId: instDepts[0]?.id || '',
+                    });
+                  }}
+                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none bg-white font-semibold text-slate-800"
+                >
+                  {institutions.map((inst) => (
+                    <option key={inst.id} value={inst.id}>
+                      {inst.name} ({inst.code}) {inst.email_domain ? `[@${inst.email_domain}]` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Institutional Email <span className="text-rose-600">*</span>
                 </label>
-                <input
-                  required
-                  type="email"
-                  value={authorityForm.email}
-                  onChange={(e) => setAuthorityForm({ ...authorityForm, email: e.target.value })}
-                  placeholder="e.g. registrar@nit.local"
-                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
-                />
+                <div className="flex items-center">
+                  <input
+                    required
+                    type="text"
+                    value={authorityEmailLocal}
+                    onChange={(e) => setAuthorityEmailLocal(e.target.value)}
+                    placeholder="e.g. registrar or officer.cse"
+                    className="w-full px-3 py-2 text-xs rounded-l border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
+                  />
+                  <span className="px-3 py-2 bg-slate-100 border border-l-0 border-slate-300 text-slate-600 font-mono-crypto text-xs rounded-r shrink-0">
+                    @{institutions.find((i) => i.id === authorityForm.institutionId)?.email_domain || 'nit.local'}
+                  </span>
+                </div>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Initial Password <span className="text-rose-600">*</span>
                 </label>
-                <input
-                  required
-                  type="password"
-                  value={authorityForm.password}
-                  onChange={(e) => setAuthorityForm({ ...authorityForm, password: e.target.value })}
-                  placeholder="Password@123"
-                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
-                />
+                <div className="relative flex items-center">
+                  <input
+                    required
+                    type={showPassword ? 'text' : 'password'}
+                    value={authorityForm.password}
+                    onChange={(e) => setAuthorityForm({ ...authorityForm, password: e.target.value })}
+                    placeholder="Password@123"
+                    className="w-full pl-3.5 pr-10 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-2.5 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                    title={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -1151,37 +1475,8 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                 >
                   <option value="INSTITUTION_ADMIN">Institution Administrator / Registrar (All Depts)</option>
                   <option value="DEPARTMENT_OFFICER">Department Officer (Specific Dept)</option>
-                  <option value="PLATFORM_ADMIN">Platform Master Administrator</option>
                 </select>
               </div>
-
-              {authorityForm.role !== 'PLATFORM_ADMIN' && (
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                    Assigned Institution <span className="text-rose-600">*</span>
-                  </label>
-                  <select
-                    required
-                    value={authorityForm.institutionId}
-                    onChange={(e) => {
-                      const newInstId = e.target.value;
-                      const instDepts = departments.filter((d) => d.institution_id === newInstId);
-                      setAuthorityForm({
-                        ...authorityForm,
-                        institutionId: newInstId,
-                        departmentId: instDepts[0]?.id || '',
-                      });
-                    }}
-                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none bg-white font-semibold text-slate-800"
-                  >
-                    {institutions.map((inst) => (
-                      <option key={inst.id} value={inst.id}>
-                        {inst.name} ({inst.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               {authorityForm.role === 'DEPARTMENT_OFFICER' && (
                 <div>
@@ -1220,7 +1515,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                 <button
                   type="submit"
                   disabled={actionLoading || (authorityForm.role === 'DEPARTMENT_OFFICER' && deptsForSelectedInst.length === 0)}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {actionLoading ? 'Provisioning...' : 'Confirm Provisioning'}
                 </button>

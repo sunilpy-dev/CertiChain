@@ -15,6 +15,7 @@ import {
   Award,
   ChevronRight,
   Eye,
+  EyeOff,
   UserPlus,
   Users,
   Lock,
@@ -36,6 +37,8 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
 
   // Student Provisioning Modal State
   const [showProvisionModal, setShowProvisionModal] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [provisionEmailLocal, setProvisionEmailLocal] = useState('');
   const [provisionForm, setProvisionForm] = useState({
     fullName: '',
     email: '',
@@ -125,8 +128,14 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
     setProvisioningLoading(true);
     setFeedback(null);
     try {
+      const emailDomain = user?.institutionEmailDomain || 'nit.local';
+      const fullEmail = provisionEmailLocal.includes('@')
+        ? provisionEmailLocal.trim().toLowerCase()
+        : `${provisionEmailLocal.trim()}@${emailDomain}`.toLowerCase();
+
       await api.provisionStudent({
         ...provisionForm,
+        email: fullEmail,
         departmentId: user?.departmentId,
       });
       setFeedback({
@@ -134,6 +143,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         message: `Student ${provisionForm.fullName} (${provisionForm.rollNumber}) enrolled in ${user?.departmentName || 'department'} successfully!`,
       });
       setShowProvisionModal(false);
+      setProvisionEmailLocal('');
       setProvisionForm({
         fullName: '',
         email: '',
@@ -778,30 +788,45 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                    Student Email <span className="text-rose-600">*</span>
+                    Student Institutional Email <span className="text-rose-600">*</span>
                   </label>
-                  <input
-                    required
-                    type="email"
-                    value={provisionForm.email}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, email: e.target.value })}
-                    placeholder="aarav.cse@nit.local"
-                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
-                  />
+                  <div className="flex items-center rounded border border-slate-300 bg-white overflow-hidden focus-within:border-[#0B192C]">
+                    <input
+                      required
+                      type="text"
+                      value={provisionEmailLocal}
+                      onChange={(e) => setProvisionEmailLocal(e.target.value)}
+                      placeholder="aarav.cse"
+                      className="w-full px-3.5 py-2 text-xs outline-none bg-transparent font-mono-crypto"
+                    />
+                    <span className="px-2.5 py-2 bg-slate-100 text-slate-600 font-mono-crypto text-xs border-l border-slate-200 select-none whitespace-nowrap">
+                      @{user?.institutionEmailDomain || 'nit.local'}
+                    </span>
+                  </div>
                 </div>
 
                 <div>
                   <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                     Initial Password <span className="text-rose-600">*</span>
                   </label>
-                  <input
-                    required
-                    type="password"
-                    value={provisionForm.password}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, password: e.target.value })}
-                    placeholder="Password@123"
-                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
-                  />
+                  <div className="relative">
+                    <input
+                      required
+                      type={showPassword ? 'text' : 'password'}
+                      value={provisionForm.password}
+                      onChange={(e) => setProvisionForm({ ...provisionForm, password: e.target.value })}
+                      placeholder="Password@123"
+                      className="w-full pl-3.5 pr-9 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] font-mono-crypto outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -819,7 +844,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 <div>
                   <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                     Admission Year
@@ -827,7 +852,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                   <input
                     type="number"
                     value={provisionForm.admissionYear}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, admissionYear: parseInt(e.target.value, 10) })}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, admissionYear: parseInt(e.target.value, 10) || 2022 })}
                     className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
                   />
                 </div>
@@ -838,7 +863,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                   <input
                     type="number"
                     value={provisionForm.graduationYear}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, graduationYear: parseInt(e.target.value, 10) })}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, graduationYear: parseInt(e.target.value, 10) || 2026 })}
                     className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
                   />
                 </div>
@@ -853,7 +878,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                     min="0"
                     max="10"
                     value={provisionForm.cgpa}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, cgpa: parseFloat(e.target.value) })}
+                    onChange={(e) => setProvisionForm({ ...provisionForm, cgpa: parseFloat(e.target.value) || 0 })}
                     className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-bold"
                   />
                 </div>
@@ -865,7 +890,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                     type="text"
                     value={provisionForm.grade}
                     onChange={(e) => setProvisionForm({ ...provisionForm, grade: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+                    className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-semibold"
                   />
                 </div>
               </div>

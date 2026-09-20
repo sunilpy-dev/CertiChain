@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const { ethers } = require('ethers');
 const db = require('../config/db');
 const {
   institutionRepository,
@@ -6,6 +7,26 @@ const {
   userRepository,
   auditLogRepository,
 } = require('../repositories');
+
+const normalizeEmailDomain = (domain) => {
+  if (!domain) return null;
+  let d = domain.trim().toLowerCase();
+  if (d.startsWith('@')) d = d.substring(1);
+  return d;
+};
+
+const validateAndNormalizeWallet = (wallet) => {
+  if (!wallet) return null;
+  const trimmed = wallet.trim();
+  if (!trimmed) return null;
+  if (!ethers.isAddress(trimmed)) {
+    const err = new Error('Invalid Ethereum wallet address format.');
+    err.status = 400;
+    err.code = 'INVALID_WALLET_ADDRESS';
+    throw err;
+  }
+  return ethers.getAddress(trimmed);
+};
 
 const adminController = {
   /**
@@ -39,11 +60,13 @@ const adminController = {
    */
   async createInstitution(req, res, next) {
     try {
-      const { name, code, address, wallet_address, walletAddress } = req.body;
+      const { name, code, email_domain, emailDomain, address, wallet_address, walletAddress } = req.body;
       const sName = (name || '').trim();
       const sCode = (code || '').trim().toUpperCase();
+      const rawDomain = email_domain !== undefined ? email_domain : emailDomain;
+      const sDomain = normalizeEmailDomain(rawDomain);
       const sAddress = (address || '').trim();
-      const sWallet = (wallet_address || walletAddress || '').trim();
+      const rawWallet = wallet_address !== undefined ? wallet_address : walletAddress;
 
       if (!sName) {
         return res.status(400).json({
@@ -57,6 +80,12 @@ const adminController = {
         });
       }
 
+      if (!sDomain) {
+        return res.status(400).json({
+          error: { code: 'VALIDATION_ERROR', message: 'Institution email domain is required (e.g. nit.local).' },
+        });
+      }
+
       const existingCode = await institutionRepository.findByCode(sCode);
       if (existingCode) {
         return res.status(409).json({
@@ -64,8 +93,10 @@ const adminController = {
         });
       }
 
-      if (sWallet) {
-        const { rows } = await db.query('SELECT id FROM institutions WHERE wallet_address = $1', [sWallet]);
+      let normalizedWallet = null;
+      if (rawWallet && rawWallet.trim()) {
+        normalizedWallet = validateAndNormalizeWallet(rawWallet);
+        const { rows } = await db.query('SELECT id FROM institutions WHERE wallet_address = $1', [normalizedWallet]);
         if (rows.length > 0) {
           return res.status(409).json({
             error: { code: 'DUPLICATE_WALLET', message: 'An institution with this issuer wallet address already exists.' },
@@ -76,8 +107,9 @@ const adminController = {
       const created = await institutionRepository.create({
         name: sName,
         code: sCode,
+        email_domain: sDomain,
         address: sAddress || null,
-        wallet_address: sWallet || null,
+        wallet_address: normalizedWallet,
       });
 
       await auditLogRepository.create({
@@ -86,13 +118,87 @@ const adminController = {
         action: 'INSTITUTION_CREATED',
         entity_type: 'INSTITUTION',
         entity_id: created.id,
-        metadata: { name: sName, code: sCode, created_by: req.user.email },
+        metadata: { name: sName, code: sCode, email_domain: sDomain, wallet_address: normalizedWallet, created_by: req.user.email },
         ip_address: req.ip || null,
       });
 
       return res.status(201).json({
         message: 'Institution onboarded successfully.',
         institution: created,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * PUT /api/admin/institutions/:id
+   * Update institution details / configure or rotate issuer wallet / email domain
+   */
+  async updateInstitution(req, res, next) {
+    try {
+      const { id } = req.params;
+      const { name, email_domain, emailDomain, address, wallet_address, walletAddress } = req.body;
+
+      const inst = await institutionRepository.findById(id);
+      if (!inst) {
+        return res.status(404).json({
+          error: { code: 'INSTITUTION_NOT_FOUND', message: 'Institution not found.' },
+        });
+      }
+
+      let normalizedWallet = undefined;
+      const rawWallet = wallet_address !== undefined ? wallet_address : walletAddress;
+      if (rawWallet !== undefined) {
+        if (rawWallet === '' || rawWallet === null) {
+          normalizedWallet = null;
+        } else {
+          normalizedWallet = validateAndNormalizeWallet(rawWallet);
+          // Check uniqueness
+          const { rows } = await db.query(
+            'SELECT id FROM institutions WHERE wallet_address = $1 AND id != $2',
+            [normalizedWallet, id]
+          );
+          if (rows.length > 0) {
+            return res.status(409).json({
+              error: {
+                code: 'DUPLICATE_WALLET',
+                message: 'Another institution with this issuer wallet address already exists.',
+              },
+            });
+          }
+        }
+      }
+
+      const rawDomain = email_domain !== undefined ? email_domain : emailDomain;
+      const normalizedDomain = rawDomain !== undefined ? normalizeEmailDomain(rawDomain) : undefined;
+
+      const updated = await institutionRepository.update(id, {
+        name: name !== undefined ? name.trim() : undefined,
+        email_domain: normalizedDomain,
+        address: address !== undefined ? address.trim() : undefined,
+        wallet_address: normalizedWallet,
+      });
+
+      const isWalletRotated = rawWallet !== undefined && normalizedWallet !== inst.wallet_address;
+
+      await auditLogRepository.create({
+        actor_user_id: req.user.id,
+        institution_id: id,
+        action: isWalletRotated ? 'ISSUER_WALLET_ROTATED' : 'INSTITUTION_UPDATED',
+        entity_type: 'INSTITUTION',
+        entity_id: id,
+        metadata: {
+          previous_wallet: inst.wallet_address,
+          new_wallet: normalizedWallet,
+          updated_by: req.user.email,
+        },
+        ip_address: req.ip || null,
+      });
+
+      return res.status(200).json({
+        message: isWalletRotated ? 'Institution issuer wallet rotated successfully.' : 'Institution updated successfully.',
+        institution: updated,
       });
     } catch (err) {
       next(err);
@@ -255,12 +361,12 @@ const adminController = {
         });
       }
 
-      const validRoles = ['PLATFORM_ADMIN', 'INSTITUTION_ADMIN', 'DEPARTMENT_OFFICER'];
+      const validRoles = ['INSTITUTION_ADMIN', 'DEPARTMENT_OFFICER'];
       if (!validRoles.includes(sRole)) {
         return res.status(400).json({
           error: {
             code: 'VALIDATION_ERROR',
-            message: `Role must be one of: ${validRoles.join(', ')}.`,
+            message: `Role must be one of: ${validRoles.join(', ')}. Platform Administrator provisioning is restricted.`,
           },
         });
       }
@@ -279,11 +385,8 @@ const adminController = {
         });
       }
 
-      // Role-specific Invariants
-      if (sRole === 'PLATFORM_ADMIN') {
-        targetInstitutionId = null;
-        targetDepartmentId = null;
-      } else if (sRole === 'INSTITUTION_ADMIN') {
+      // Role-specific Invariants and Domain Enforcement
+      if (sRole === 'INSTITUTION_ADMIN') {
         if (!targetInstitutionId) {
           return res.status(400).json({
             error: {
@@ -298,6 +401,20 @@ const adminController = {
             error: { code: 'INSTITUTION_NOT_FOUND', message: 'Specified institution does not exist.' },
           });
         }
+
+        // Institutional Email Domain Enforcement
+        if (inst.email_domain) {
+          const expectedDomain = '@' + inst.email_domain.toLowerCase();
+          if (!sEmail.endsWith(expectedDomain)) {
+            return res.status(400).json({
+              error: {
+                code: 'INVALID_EMAIL_DOMAIN',
+                message: `Registrar email "${sEmail}" does not match the institution domain "${expectedDomain}".`,
+              },
+            });
+          }
+        }
+
         // Registrar manages the whole institution -> department_id MUST be null
         targetDepartmentId = null;
       } else if (sRole === 'DEPARTMENT_OFFICER') {
@@ -323,6 +440,19 @@ const adminController = {
           return res.status(404).json({
             error: { code: 'INSTITUTION_NOT_FOUND', message: 'Specified institution does not exist.' },
           });
+        }
+
+        // Institutional Email Domain Enforcement
+        if (inst.email_domain) {
+          const expectedDomain = '@' + inst.email_domain.toLowerCase();
+          if (!sEmail.endsWith(expectedDomain)) {
+            return res.status(400).json({
+              error: {
+                code: 'INVALID_EMAIL_DOMAIN',
+                message: `Department Officer email "${sEmail}" does not match the institution domain "${expectedDomain}".`,
+              },
+            });
+          }
         }
 
         const dept = await departmentRepository.findById(targetDepartmentId);

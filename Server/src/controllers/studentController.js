@@ -328,6 +328,26 @@ const studentController = {
         });
       }
 
+      // Verify Institution and Domain Enforcement
+      const inst = await institutionRepository.findById(targetInstitutionId);
+      if (!inst) {
+        return res.status(404).json({
+          error: { code: 'INSTITUTION_NOT_FOUND', message: 'Target institution does not exist.' },
+        });
+      }
+
+      if (inst.email_domain) {
+        const expectedDomain = '@' + inst.email_domain.toLowerCase();
+        if (!sEmail.endsWith(expectedDomain)) {
+          return res.status(400).json({
+            error: {
+              code: 'INVALID_EMAIL_DOMAIN',
+              message: `Student email "${sEmail}" does not match the institution domain "${expectedDomain}".`,
+            },
+          });
+        }
+      }
+
       // Check if roll number already exists in this institution
       const existingProfile = await studentProfileRepository.findByRollNumber(targetInstitutionId, sRollNumber);
       if (existingProfile) {

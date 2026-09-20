@@ -159,6 +159,12 @@ export const api = {
       body: JSON.stringify(institutionData),
     }),
 
+  updateInstitution: (id, institutionData) =>
+    request(`/admin/institutions/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(institutionData),
+    }),
+
   listAdminDepartments: (institutionId) => {
     const query = institutionId ? `?institutionId=${encodeURIComponent(institutionId)}` : '';
     return request(`/admin/departments${query}`);

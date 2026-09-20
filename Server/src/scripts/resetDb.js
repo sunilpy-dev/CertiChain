@@ -21,11 +21,12 @@ async function resetDatabase() {
     // 2. Re-seed base Institution
     console.log('[2/4] Seeding base institution & departments...');
     await db.query(`
-      INSERT INTO institutions (id, name, code, address, wallet_address)
+      INSERT INTO institutions (id, name, code, email_domain, address, wallet_address)
       VALUES (
         'a0000000-0000-0000-0000-000000000001',
         'National Institute of Technology',
         'NIT-001',
+        'nit.local',
         'Campus Road, Academic City, AC 12345',
         '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
       );

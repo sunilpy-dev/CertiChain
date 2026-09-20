@@ -118,11 +118,25 @@ export const web3Service = {
       return {
         provider,
         signer,
-        address,
+        address: ethers.getAddress(address),
         chainId,
       };
     } catch (err) {
       throw formatWeb3Error(err);
+    }
+  },
+
+  /**
+   * Get currently active account in MetaMask without popping prompt if already connected
+   * @returns {Promise<string | null>}
+   */
+  async getConnectedAccount() {
+    if (!this.isMetaMaskAvailable()) return null;
+    try {
+      const accounts = await window.ethereum.request({ method: 'eth_accounts' });
+      return accounts && accounts.length > 0 ? ethers.getAddress(accounts[0]) : null;
+    } catch {
+      return null;
     }
   },
 

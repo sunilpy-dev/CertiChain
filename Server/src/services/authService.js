@@ -1,7 +1,7 @@
-﻿const bcrypt = require('bcryptjs');
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
-const { userRepository, studentProfileRepository, auditLogRepository } = require('../repositories');
+const { userRepository, studentProfileRepository, auditLogRepository, institutionRepository } = require('../repositories');
 
 const SALT_ROUNDS = 10;
 
@@ -78,6 +78,20 @@ const authService = {
       err.statusCode = 403;
       err.code = 'PRIVILEGED_ROLE_FORBIDDEN';
       throw err;
+    }
+
+    // 2.1 Institutional Domain Enforcement
+    if (institutionId) {
+      const inst = await institutionRepository.findById(institutionId);
+      if (inst && inst.email_domain) {
+        const expectedDomain = '@' + inst.email_domain.toLowerCase();
+        if (!email.trim().toLowerCase().endsWith(expectedDomain)) {
+          const err = new Error(`Email address does not match the institution domain "${expectedDomain}".`);
+          err.statusCode = 400;
+          err.code = 'INVALID_EMAIL_DOMAIN';
+          throw err;
+        }
+      }
     }
 
     // 3. Check for existing user with same email
@@ -218,8 +232,11 @@ const authService = {
       role: user.role,
       institutionId: user.institution_id,
       institutionName: user.institution_name || null,
+      institutionEmailDomain: user.institution_email_domain || null,
+      institutionWalletAddress: user.institution_wallet_address || null,
       departmentId: user.department_id,
       departmentName: user.department_name || null,
+      departmentCode: user.department_code || null,
       isActive: user.is_active,
       createdAt: user.created_at,
     };

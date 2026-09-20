@@ -1,0 +1,449 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('http');
+const jwt = require('jsonwebtoken');
+const { ethers } = require('ethers');
+const app = require('../src/app');
+const config = require('../src/config/env');
+const db = require('../src/config/db');
+const { institutionRepository } = require('../src/repositories');
+
+let server;
+let baseUrl;
+
+// Seeded standard IDs
+const NIT_INST_ID = 'a0000000-0000-0000-0000-000000000001';
+const CSE_DEPT_ID = 'd0000000-0000-0000-0000-000000000001';
+
+test.before(async () => {
+  server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  baseUrl = `http://localhost:${port}`;
+});
+
+test.after(() => {
+  if (server) server.close();
+});
+
+test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement & Blockchain Safety Suite', async (t) => {
+  const platformAdminToken = jwt.sign(
+    {
+      id: 'f0000000-0000-0000-0000-000000000001',
+      email: 'admin@certichain.local',
+      role: 'PLATFORM_ADMIN',
+    },
+    config.jwt.secret
+  );
+
+  const registrarToken = jwt.sign(
+    {
+      id: 'f0000000-0000-0000-0000-000000000002',
+      email: 'registrar@nit.local',
+      role: 'INSTITUTION_ADMIN',
+      institutionId: NIT_INST_ID,
+    },
+    config.jwt.secret
+  );
+
+  const cseOfficerToken = jwt.sign(
+    {
+      id: 'f0000000-0000-0000-0000-000000000003',
+      email: 'officer.cse@nit.local',
+      role: 'DEPARTMENT_OFFICER',
+      institutionId: NIT_INST_ID,
+      departmentId: CSE_DEPT_ID,
+    },
+    config.jwt.secret
+  );
+
+  // 1. Institution Creation: EVM Address Validation & Checksumming
+  await t.test('1. Institution creation rejects invalid EVM wallet addresses', async () => {
+    const invalidWallets = ['not-an-address', '0x1234', '0xZZZZ000000000000000000000000000000000000'];
+    for (const badWallet of invalidWallets) {
+      const res = await fetch(`${baseUrl}/api/admin/institutions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${platformAdminToken}`,
+        },
+        body: JSON.stringify({
+          name: 'Invalid Wallet University',
+          code: `BAD-W-${Date.now()}`,
+          email_domain: 'invalid.local',
+          wallet_address: badWallet,
+        }),
+      });
+
+      assert.strictEqual(res.status, 400);
+      const body = await res.json();
+      assert.strictEqual(body.error.code, 'INVALID_WALLET_ADDRESS');
+    }
+  });
+
+  await t.test('2. Institution creation accepts valid EVM address and checksums it', async () => {
+    const validWallet = ethers.Wallet.createRandom().address;
+    const code = `INST-VALID-${Date.now()}`;
+    const domain = `univ-${Date.now()}.edu`;
+
+    const res = await fetch(`${baseUrl}/api/admin/institutions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Valid University',
+        code,
+        email_domain: domain,
+        wallet_address: validWallet.toLowerCase(), // submit lowercased
+      }),
+    });
+
+    assert.strictEqual(res.status, 201);
+    const body = await res.json();
+    assert.strictEqual(body.institution.wallet_address, ethers.getAddress(validWallet));
+    assert.strictEqual(body.institution.email_domain, domain.toLowerCase());
+  });
+
+  // 3. Institution Email Domain Validation & Normalization
+  await t.test('3. Institution creation requires email_domain and normalizes leading @', async () => {
+    // Missing email domain
+    const resNoDomain = await fetch(`${baseUrl}/api/admin/institutions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'No Domain Tech',
+        code: `NO-DOM-${Date.now()}`,
+      }),
+    });
+    assert.strictEqual(resNoDomain.status, 400);
+    const bodyNoDomain = await resNoDomain.json();
+    assert.strictEqual(bodyNoDomain.error.code, 'VALIDATION_ERROR');
+
+    // Domain with leading '@' and whitespace
+    const randomWallet = ethers.Wallet.createRandom().address;
+    const resLeadingAt = await fetch(`${baseUrl}/api/admin/institutions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Leading At Academy',
+        code: `AT-ACAD-${Date.now()}`,
+        email_domain: '  @LeadingAt.edu.in  ',
+        wallet_address: randomWallet,
+      }),
+    });
+    assert.strictEqual(resLeadingAt.status, 201);
+    const bodyLeadingAt = await resLeadingAt.json();
+    assert.strictEqual(bodyLeadingAt.institution.email_domain, 'leadingat.edu.in');
+  });
+
+  // 4. Institution Update & Issuer Wallet Rotation
+  await t.test('4. Platform Admin can update institution and rotate issuer wallet with audit log', async () => {
+    // Create a new institution to update
+    const initialWallet = ethers.Wallet.createRandom().address;
+    const instCode = `ROT-INST-${Date.now()}`;
+    const createRes = await fetch(`${baseUrl}/api/admin/institutions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Rotation Institute of Tech',
+        code: instCode,
+        email_domain: `rot-${Date.now()}.local`,
+        wallet_address: initialWallet,
+      }),
+    });
+    const created = await createRes.json();
+    const instId = created.institution.id;
+
+    // Rotate wallet
+    const newWallet = ethers.Wallet.createRandom().address;
+    const updateRes = await fetch(`${baseUrl}/api/admin/institutions/${instId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        wallet_address: newWallet,
+        name: 'Rotation Institute of Tech (Updated)',
+      }),
+    });
+
+    assert.strictEqual(updateRes.status, 200);
+    const updateBody = await updateRes.json();
+    assert.strictEqual(updateBody.institution.wallet_address, ethers.getAddress(newWallet));
+    assert.strictEqual(updateBody.institution.name, 'Rotation Institute of Tech (Updated)');
+
+    // Verify audit log for wallet rotation
+    const { rows: auditRows } = await db.query(
+      `SELECT * FROM audit_logs WHERE institution_id = $1 AND action = 'ISSUER_WALLET_ROTATED' ORDER BY created_at DESC LIMIT 1;`,
+      [instId]
+    );
+    assert.strictEqual(auditRows.length, 1);
+    const meta = auditRows[0].metadata;
+    assert.strictEqual(meta.previous_wallet, ethers.getAddress(initialWallet));
+    assert.strictEqual(meta.new_wallet, ethers.getAddress(newWallet));
+  });
+
+  // 5. Authority Provisioning: Disallow PLATFORM_ADMIN provisioning
+  await t.test('5. Authority endpoint rejects provisioning PLATFORM_ADMIN accounts', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Fake Admin',
+        email: `fake.admin.${Date.now()}@certichain.local`,
+        password: 'Password@123',
+        role: 'PLATFORM_ADMIN',
+      }),
+    });
+
+    assert.strictEqual(res.status, 400);
+    const body = await res.json();
+    assert.strictEqual(body.error.code, 'VALIDATION_ERROR');
+  });
+
+  // 6. Authority Provisioning: Institutional Email Domain Enforcement
+  await t.test('6. Authority provisioning rejects email not matching institution domain', async () => {
+    // Attempt to provision Registrar for NIT with an external domain (e.g. gmail.com instead of nit.local)
+    const res = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Invalid Domain Registrar',
+        email: `invalid.registrar.${Date.now()}@external-mail.com`,
+        password: 'Password@123',
+        role: 'INSTITUTION_ADMIN',
+        institutionId: NIT_INST_ID,
+      }),
+    });
+
+    assert.strictEqual(res.status, 400);
+    const body = await res.json();
+    assert.strictEqual(body.error.code, 'INVALID_EMAIL_DOMAIN');
+  });
+
+  await t.test('7. Authority provisioning accepts email matching institutional domain', async () => {
+    const validEmail = `registrar.test.${Date.now()}@nit.local`;
+    const res = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Valid Domain Registrar',
+        email: validEmail,
+        password: 'Password@123',
+        role: 'INSTITUTION_ADMIN',
+        institutionId: NIT_INST_ID,
+      }),
+    });
+
+    assert.strictEqual(res.status, 201);
+    const body = await res.json();
+    assert.strictEqual(body.user.email, validEmail.toLowerCase());
+  });
+
+  // 8. Student Provisioning: Domain Enforcement
+  await t.test('8. Student provisioning rejects email not matching institution domain', async () => {
+    const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
+    const res = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cseOfficerToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Student With Bad Domain',
+        email: `student.${Date.now()}@gmail.com`, // does not match @nit.local
+        rollNumber: roll,
+        course: 'Bachelor of Technology in Computer Engineering',
+      }),
+    });
+
+    assert.strictEqual(res.status, 400);
+    const body = await res.json();
+    assert.strictEqual(body.error.code, 'INVALID_EMAIL_DOMAIN');
+  });
+
+  await t.test('9. Student provisioning succeeds with institutional domain email', async () => {
+    const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
+    const validEmail = `student.valid.${Date.now()}@nit.local`;
+    const res = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cseOfficerToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Valid Domain Student',
+        email: validEmail,
+        rollNumber: roll,
+        course: 'Bachelor of Technology in Computer Engineering',
+        admissionYear: 2022,
+        graduationYear: 2026,
+        cgpa: 9.30,
+        grade: 'First Class with Distinction',
+      }),
+    });
+
+    assert.strictEqual(res.status, 201);
+    const body = await res.json();
+    assert.strictEqual(body.student.email, validEmail.toLowerCase());
+  });
+
+  // 10. Missing Institution Wallet Issuance Safety
+  await t.test('10. Recording blockchain transaction rejects if institution has no configured wallet', async () => {
+    // Create an institution without wallet_address
+    const instRes = await fetch(`${baseUrl}/api/admin/institutions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'No Wallet College',
+        code: `NOWALL-${Date.now()}`,
+        email_domain: `nowall-${Date.now()}.local`,
+      }),
+    });
+    const { institution: noWalletInst } = await instRes.json();
+
+    // Create department
+    const deptRes = await fetch(`${baseUrl}/api/admin/departments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        institutionId: noWalletInst.id,
+        name: 'Science Dept',
+        code: 'SCI',
+      }),
+    });
+    const { department: sciDept } = await deptRes.json();
+
+    // Provision student
+    const studentRes = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'No Wallet Student',
+        email: `student.${Date.now()}@${noWalletInst.email_domain}`,
+        rollNumber: `2022-SCI-${Date.now().toString().slice(-4)}`,
+        course: 'Bachelor of Science',
+        institutionId: noWalletInst.id,
+        departmentId: sciDept.id,
+      }),
+    });
+    const { student } = await studentRes.json();
+
+    // Request certificate
+    const studentTokenNoWall = jwt.sign(
+      {
+        id: student.userId,
+        email: student.email,
+        role: 'STUDENT',
+        institutionId: noWalletInst.id,
+        departmentId: sciDept.id,
+      },
+      config.jwt.secret
+    );
+
+    const reqRes = await fetch(`${baseUrl}/api/certificate-requests`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${studentTokenNoWall}`,
+      },
+      body: JSON.stringify({
+        requestReason: 'Graduation proof',
+      }),
+    });
+    const { request: certReq } = await reqRes.json();
+
+    // Verify request
+    const verifyRes = await fetch(`${baseUrl}/api/certificate-requests/${certReq.id}/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+    });
+    assert.strictEqual(verifyRes.status, 200);
+
+    // Approve request
+    const approveRes = await fetch(`${baseUrl}/api/certificate-requests/${certReq.id}/approve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+    });
+    assert.strictEqual(approveRes.status, 200);
+
+    // Generate certificate PDF
+    const genRes = await fetch(`${baseUrl}/api/certificate-requests/${certReq.id}/generate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+    });
+    assert.strictEqual(genRes.status, 201);
+    const { certificate } = await genRes.json();
+
+    // Attempt to record blockchain transaction - must fail with MISSING_INSTITUTION_WALLET
+    const fakeTxHash = '0x' + 'a'.repeat(64);
+    const recRes = await fetch(`${baseUrl}/api/certificates/${certificate.id || certificate.certificate_id}/record-blockchain-tx`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        transactionHash: fakeTxHash,
+      }),
+    });
+
+    assert.strictEqual(recRes.status, 400);
+    const recBody = await recRes.json();
+    assert.strictEqual(recBody.error.code, 'MISSING_INSTITUTION_WALLET');
+  });
+
+  // 11. GET /api/auth/me returns institutional email domain and wallet address
+  await t.test('11. GET /api/auth/me includes institutionEmailDomain and institutionWalletAddress', async () => {
+    const res = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: {
+        Authorization: `Bearer ${registrarToken}`,
+      },
+    });
+
+    assert.strictEqual(res.status, 200);
+    const body = await res.json();
+    assert.ok(body.user);
+    assert.strictEqual(body.user.institutionEmailDomain, 'nit.local');
+    assert.ok(body.user.institutionWalletAddress);
+  });
+});

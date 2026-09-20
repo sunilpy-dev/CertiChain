@@ -1248,6 +1248,17 @@ const certificateService = {
       throw error;
     }
 
+    // 6.1 Issuer Wallet Configuration check: Institution must have a configured issuer wallet
+    if (!certificate.institution_wallet || !certificate.institution_wallet.trim()) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}] FAILURE Missing institution issuer wallet`);
+      const error = new Error(
+        'The institution associated with this certificate has no configured issuer wallet. Please configure the institution issuer wallet before blockchain registration.'
+      );
+      error.status = 400;
+      error.code = 'MISSING_INSTITUTION_WALLET';
+      throw error;
+    }
+
     // 7. Blockchain verification via blockchainService
     console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] START blockchainService.verifyCertificateIssuance()`, {
       transactionHash: trimmedTxHash,

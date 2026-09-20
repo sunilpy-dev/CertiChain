@@ -83,6 +83,7 @@ test('Phase 10 — Multi-Tenant Institutional RBAC, Department Scoping & Authori
       body: JSON.stringify({
         name: 'Test Technological University',
         code,
+        email_domain: 'test-inst.local',
         address: 'Test City, Campus 1',
         wallet_address: wallet,
       }),
