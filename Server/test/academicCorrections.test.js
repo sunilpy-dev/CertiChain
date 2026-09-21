@@ -745,4 +745,60 @@ test('Step 4 Academic Correction Workflow Test Suite', async (t) => {
     assert.strictEqual(genData.certificate.student_name_snapshot, 'Rohan K. Sharma');
     assert.strictEqual(genData.certificate.roll_number_snapshot, `${initialRollNumber}-CORR`);
   });
+
+  // 26. Student creates academic correction while active certificate request is in progress -> 409
+  await t.test('26. Student creates academic correction while active certificate request exists -> 409 ACTIVE_CERTIFICATE_REQUEST_EXISTS', async () => {
+    // Insert an active certificate request for student2
+    const activeReqId = crypto.randomUUID();
+    await db.query(`
+      INSERT INTO certificate_requests (id, student_id, department_id, status, requested_by, created_at, updated_at)
+      VALUES ($1, $2, 'd0000000-0000-0000-0000-000000000001', 'PENDING_VERIFICATION', $3, NOW(), NOW())
+    `, [activeReqId, profile2Id, student2UserId]);
+
+    const corrRes = await fetch(`${baseUrl}/api/academic-corrections`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${student2Token}`,
+      },
+      body: JSON.stringify({
+        proposed_full_name: 'Ananya Gupta Modified',
+        correction_reason: 'Trying to submit correction while cert request is active',
+      }),
+    });
+
+    assert.strictEqual(corrRes.status, 409);
+    const corrData = await corrRes.json();
+    assert.strictEqual(corrData.error.code, 'ACTIVE_CERTIFICATE_REQUEST_EXISTS');
+
+    // Clean up active request by rejecting it
+    await db.query(`
+      UPDATE certificate_requests
+      SET status = 'REJECTED', rejection_reason = 'Rejected for testing', updated_at = NOW()
+      WHERE id = $1
+    `, [activeReqId]);
+  });
+
+  // 27. Student creates academic correction when prior certificate request was REJECTED -> 201
+  await t.test('27. Student creates academic correction when prior certificate request was REJECTED -> 201', async () => {
+    // student2 now only has REJECTED certificate requests (terminal state)
+    const corrRes = await fetch(`${baseUrl}/api/academic-corrections`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${student2Token}`,
+      },
+      body: JSON.stringify({
+        proposed_full_name: 'Ananya Gupta Revised',
+        proposed_cgpa: 9.10,
+        correction_reason: 'Submitting correction after certificate request rejection',
+      }),
+    });
+
+    assert.strictEqual(corrRes.status, 201);
+    const corrData = await corrRes.json();
+    assert.ok(corrData.correction);
+    assert.strictEqual(corrData.correction.status, 'PENDING_VERIFICATION');
+    assert.strictEqual(corrData.correction.proposed_full_name, 'Ananya Gupta Revised');
+  });
 });

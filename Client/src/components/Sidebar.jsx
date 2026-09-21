@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   GraduationCap,
@@ -16,6 +16,8 @@ import {
   Users,
   BarChart3,
   UserPlus,
+  Sparkles,
+  FileCheck2,
 } from 'lucide-react';
 
 export const Sidebar = ({
@@ -38,6 +40,7 @@ export const Sidebar = ({
             items: [
               { path: '/student', exact: true, label: 'Academic Portfolio', icon: GraduationCap },
               { path: '/student/requests', label: 'Certificate Requests', icon: FileText },
+              { path: '/student/corrections', label: 'Academic Corrections', icon: Sparkles },
             ],
           },
           {
@@ -53,8 +56,9 @@ export const Sidebar = ({
           {
             title: 'Department Workspace',
             items: [
-              { path: '/department', exact: true, label: 'Verification Queue', icon: UserCheck },
-              { path: '/department/history', label: 'Review Records', icon: CheckCircle2 },
+              { path: '/department', exact: true, label: 'Certificate Requests', icon: FileCheck2 },
+              { path: '/department/corrections', label: 'Academic Corrections', icon: Sparkles },
+              { path: '/department/students', label: 'Student Registry', icon: Users },
             ],
           },
           {
@@ -70,8 +74,8 @@ export const Sidebar = ({
           {
             title: 'Registrar Workspace',
             items: [
-              { path: '/registrar', exact: true, label: 'Approval Registry', icon: Building2 },
-              { path: '/registrar/approved', label: 'Approved Candidates', icon: ShieldCheck },
+              { path: '/registrar', exact: true, label: 'Certificate Requests', icon: Building2 },
+              { path: '/registrar/corrections', label: 'Academic Corrections', icon: Sparkles },
               { path: '/registrar/students', label: 'Student Registry', icon: UserPlus },
             ],
           },
@@ -133,9 +137,21 @@ export const Sidebar = ({
 
   const isLinkActive = (item) => {
     if (item.exact) {
+      if (item.path === '/student') {
+        return location.pathname === '/student' || location.pathname === '/student/portfolio';
+      }
+      if (item.path === '/department') {
+        return location.pathname === '/department' || location.pathname === '/department/queue' || location.pathname === '/department/requests';
+      }
+      if (item.path === '/registrar') {
+        return location.pathname === '/registrar' || location.pathname === '/registrar/requests' || location.pathname === '/registrar/registry' || location.pathname === '/registrar/approved';
+      }
+      if (item.path === '/admin') {
+        return location.pathname === '/admin' || location.pathname === '/admin/institutions';
+      }
       return location.pathname === item.path;
     }
-    return location.pathname.startsWith(item.path);
+    return location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
   };
 
   return (

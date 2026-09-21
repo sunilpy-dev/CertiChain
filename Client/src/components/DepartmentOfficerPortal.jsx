@@ -72,10 +72,17 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
   const [provisioningLoading, setProvisioningLoading] = useState(false);
 
   useEffect(() => {
-    setActiveTab(currentTab);
-    if (currentTab === 'queue') {
-      setStatusFilter('PENDING_VERIFICATION');
-    } else if (currentTab === 'history') {
+    let normalizedTab = currentTab;
+    if (currentTab === 'queue' || currentTab === 'history') {
+      normalizedTab = 'requests';
+    }
+    setActiveTab(normalizedTab);
+
+    const params = new URLSearchParams(window.location.search);
+    const urlStatus = params.get('status');
+    if (urlStatus) {
+      setStatusFilter(urlStatus.toUpperCase());
+    } else {
       setStatusFilter('ALL');
     }
   }, [currentTab]);
@@ -369,17 +376,17 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         </div>
       </div>
 
-      {/* Tabs */}
+      {/* Primary Workspace View Switcher */}
       <div className="flex border-b border-slate-200 gap-4 text-xs font-semibold overflow-x-auto pb-1">
         <button
-          onClick={() => setActiveTab('queue')}
+          onClick={() => setActiveTab('requests')}
           className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
-            activeTab === 'queue'
+            activeTab === 'requests' || activeTab === 'queue' || activeTab === 'history'
               ? 'border-[#0B192C] text-[#0B192C] font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Verification Queue ({pendingCount})
+          Certificate Requests ({requests.length})
         </button>
         <button
           onClick={() => setActiveTab('corrections')}
@@ -389,17 +396,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Academic Corrections ({pendingCorrectionsCount})
-        </button>
-        <button
-          onClick={() => setActiveTab('history')}
-          className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
-            activeTab === 'history'
-              ? 'border-[#0B192C] text-[#0B192C] font-bold'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          Review History ({requests.length})
+          Academic Corrections ({corrections.length})
         </button>
         <button
           onClick={() => setActiveTab('students')}
@@ -448,6 +445,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
               <div className="p-12 text-center text-slate-500">
                 <GraduationCap className="w-12 h-12 mx-auto mb-3 text-slate-300" />
                 <p className="text-sm font-bold text-slate-700">No students enrolled in this department</p>
+                <p className="text-xs text-slate-500 mt-1">Enroll students into your department to enable credential tracking.</p>
                 <button
                   onClick={() => setShowProvisionModal(true)}
                   className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B192C] rounded cursor-pointer"
@@ -464,10 +462,10 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
                       <tr>
                         <th className="p-4">Student Name & Roll No</th>
-                        <th className="p-4">Email Address</th>
-                        <th className="p-4">Degree Program</th>
-                        <th className="p-4">Academic Performance</th>
-                        <th className="p-4">Cohort Years</th>
+                        <th className="p-4">Email</th>
+                        <th className="p-4">Course</th>
+                        <th className="p-4">Academic Evaluation</th>
+                        <th className="p-4">Cohort Timeline</th>
                         <th className="p-4 text-right">Status</th>
                       </tr>
                     </thead>
@@ -475,36 +473,38 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                       {filteredStudents.map((stu) => {
                         const studentName = stu.fullName || stu.full_name || '—';
                         const rollNumber = stu.rollNumber || stu.roll_number || '—';
-                        const admissionYear = stu.admissionYear ?? stu.admission_year ?? '—';
-                        const graduationYear = stu.graduationYear ?? stu.graduation_year ?? '—';
+                        const email = stu.email || '—';
+                        const course = stu.course || '—';
+                        const cgpa = stu.cgpa !== null && stu.cgpa !== undefined ? stu.cgpa : '—';
+                        const grade = stu.grade || '—';
+                        const admissionYear = stu.admissionYear || stu.admission_year || '—';
+                        const graduationYear = stu.graduationYear || stu.graduation_year || '—';
 
                         return (
-                          <tr key={stu.id} className="hover:bg-slate-50/75 transition-colors">
+                          <tr key={stu.id || stu.userId || stu.user_id} className="hover:bg-slate-50/75 transition-colors">
                             <td className="p-4">
                               <div className="font-bold text-slate-900 text-sm">{studentName}</div>
                               <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
                                 {rollNumber}
                               </div>
                             </td>
-                            <td className="p-4 text-slate-600 font-mono-crypto">{stu.email}</td>
+                            <td className="p-4 text-slate-600 font-mono text-[11px]">{email}</td>
+                            <td className="p-4 text-slate-800 font-semibold">{course}</td>
                             <td className="p-4">
-                              <div className="font-semibold text-slate-800">{stu.course}</div>
-                              <div className="text-[11px] text-slate-500">{stu.departmentName || user?.departmentName}</div>
-                            </td>
-                            <td className="p-4">
-                              <div className="font-extrabold text-slate-900">{stu.cgpa} CGPA</div>
-                              {stu.grade && (
+                              <div className="font-extrabold text-slate-900">{cgpa} CGPA</div>
+                              {grade !== '—' && (
                                 <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
-                                  {stu.grade}
+                                  {grade}
                                 </div>
                               )}
                             </td>
-                            <td className="p-4 text-slate-600">
+                            <td className="p-4 text-slate-600 whitespace-nowrap">
                               {admissionYear} – {graduationYear}
                             </td>
                             <td className="p-4 text-right">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-bold whitespace-nowrap bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Enrolled
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Active
                               </span>
                             </td>
                           </tr>
@@ -514,37 +514,42 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                   </table>
                 </div>
 
-                {/* Mobile Card Layout */}
+                {/* Mobile Cards */}
                 <div className="md:hidden divide-y divide-slate-200">
                   {filteredStudents.map((stu) => {
                     const studentName = stu.fullName || stu.full_name || '—';
                     const rollNumber = stu.rollNumber || stu.roll_number || '—';
-                    const admissionYear = stu.admissionYear ?? stu.admission_year ?? '—';
-                    const graduationYear = stu.graduationYear ?? stu.graduation_year ?? '—';
+                    const email = stu.email || '—';
+                    const course = stu.course || '—';
+                    const cgpa = stu.cgpa !== null && stu.cgpa !== undefined ? stu.cgpa : '—';
+                    const grade = stu.grade || '—';
+                    const admissionYear = stu.admissionYear || stu.admission_year || '—';
+                    const graduationYear = stu.graduationYear || stu.graduation_year || '—';
 
                     return (
-                      <div key={stu.id} className="p-4 space-y-3">
+                      <div key={stu.id || stu.userId || stu.user_id} className="p-4 space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="font-bold text-slate-900 text-sm">{studentName}</div>
                             <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
                               {rollNumber}
                             </div>
-                            <div className="text-[11px] text-slate-500 font-mono-crypto mt-0.5">{stu.email}</div>
                           </div>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Enrolled
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                            Active
                           </span>
                         </div>
 
+                        <div className="text-xs text-slate-600 font-mono truncate">{email}</div>
+
                         <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
                           <div>
-                            <span className="text-slate-400 text-[10px] font-bold block uppercase">Degree Program</span>
-                            <span className="text-slate-800 font-semibold truncate block">{stu.course}</span>
+                            <span className="text-slate-400 text-[10px] font-bold block">Course</span>
+                            <span className="text-slate-800 font-semibold truncate block">{course}</span>
                           </div>
                           <div>
-                            <span className="text-slate-400 text-[10px] font-bold block uppercase">Academic Standing</span>
-                            <span className="font-bold text-slate-900">{stu.cgpa} CGPA</span>
+                            <span className="text-slate-400 text-[10px] font-bold block">Evaluation</span>
+                            <span className="font-bold text-slate-900">{cgpa} CGPA</span>
                           </div>
                         </div>
 
@@ -567,8 +572,48 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
       {/* ======================================================== */}
       {activeTab === 'corrections' && (
         <div className="space-y-4">
-          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
-            <div className="relative w-full sm:w-80">
+          {/* Status Filter Bar for Corrections */}
+          <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col xl:flex-row gap-3 items-start xl:items-center justify-between">
+            <div className="hidden md:flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+              {[
+                { id: 'ALL', label: 'All Corrections' },
+                { id: 'PENDING_VERIFICATION', label: `Pending Review (${pendingCorrectionsCount})` },
+                { id: 'DEPARTMENT_VERIFIED', label: 'Department Verified' },
+                { id: 'REJECTED', label: 'Rejected' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    statusFilter === tab.id
+                      ? 'bg-[#0B192C] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Mobile Filter Dropdown */}
+            <div className="md:hidden w-full">
+              <label htmlFor="dept-corr-status-filter" className="sr-only">
+                Filter Correction Status
+              </label>
+              <select
+                id="dept-corr-status-filter"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold rounded border border-slate-300 bg-slate-50 text-slate-800 focus:border-[#0B192C] outline-none"
+              >
+                <option value="ALL">All Corrections ({corrections.length})</option>
+                <option value="PENDING_VERIFICATION">Pending Review ({pendingCorrectionsCount})</option>
+                <option value="DEPARTMENT_VERIFIED">Department Verified</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+            </div>
+
+            <div className="relative w-full xl:w-72 shrink-0">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -577,9 +622,6 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                 placeholder="Search student, roll number..."
                 className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
               />
-            </div>
-            <div className="text-xs font-semibold text-slate-600">
-              Showing {corrections.length} correction requests
             </div>
           </div>
 
@@ -599,6 +641,8 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
               <div className="divide-y divide-slate-200">
                 {corrections
                   .filter((c) => {
+                    const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
+                    if (!matchesStatus) return false;
                     if (!searchQuery) return true;
                     const q = searchQuery.toLowerCase();
                     return (
@@ -721,9 +765,9 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
       )}
 
       {/* ======================================================== */}
-      {/* 3. VERIFICATION QUEUE & REVIEW HISTORY TABS */}
+      {/* 3. CERTIFICATE REQUESTS TAB */}
       {/* ======================================================== */}
-      {(activeTab === 'queue' || activeTab === 'history') && (
+      {(activeTab === 'requests' || activeTab === 'queue' || activeTab === 'history') && (
         <>
           {/* Filter & Search Bar */}
           <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col xl:flex-row gap-3 items-start xl:items-center justify-between">

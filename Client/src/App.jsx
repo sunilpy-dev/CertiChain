@@ -191,13 +191,35 @@ function AppRoutes({ user, serverStatus, onLogin, onLogout, authLoading, authErr
         }
       />
 
+      <Route
+        path="/student/corrections"
+        element={
+          <ProtectedRoute user={user} allowedRoles={['STUDENT']}>
+            <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
+              <StudentPortal user={user} currentTab="corrections" onSelectTab={(tab) => navigate(`/student/${tab === 'portfolio' ? '' : tab}`)} />
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+
       {/* Department Officer Workspace Routes */}
       <Route
         path="/department"
         element={
           <ProtectedRoute user={user} allowedRoles={['DEPARTMENT_OFFICER']}>
             <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
-              <DepartmentOfficerPortal user={user} currentTab="queue" />
+              <DepartmentOfficerPortal user={user} currentTab="requests" />
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/department/requests"
+        element={
+          <ProtectedRoute user={user} allowedRoles={['DEPARTMENT_OFFICER']}>
+            <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
+              <DepartmentOfficerPortal user={user} currentTab="requests" />
             </AppLayout>
           </ProtectedRoute>
         }
@@ -208,7 +230,29 @@ function AppRoutes({ user, serverStatus, onLogin, onLogout, authLoading, authErr
         element={
           <ProtectedRoute user={user} allowedRoles={['DEPARTMENT_OFFICER']}>
             <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
-              <DepartmentOfficerPortal user={user} currentTab="queue" />
+              <DepartmentOfficerPortal user={user} currentTab="requests" />
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/department/corrections"
+        element={
+          <ProtectedRoute user={user} allowedRoles={['DEPARTMENT_OFFICER']}>
+            <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
+              <DepartmentOfficerPortal user={user} currentTab="corrections" />
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/department/students"
+        element={
+          <ProtectedRoute user={user} allowedRoles={['DEPARTMENT_OFFICER']}>
+            <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
+              <DepartmentOfficerPortal user={user} currentTab="students" />
             </AppLayout>
           </ProtectedRoute>
         }
@@ -219,7 +263,7 @@ function AppRoutes({ user, serverStatus, onLogin, onLogout, authLoading, authErr
         element={
           <ProtectedRoute user={user} allowedRoles={['DEPARTMENT_OFFICER']}>
             <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
-              <DepartmentOfficerPortal user={user} currentTab="history" />
+              <DepartmentOfficerPortal user={user} currentTab="requests" />
             </AppLayout>
           </ProtectedRoute>
         }
@@ -231,7 +275,18 @@ function AppRoutes({ user, serverStatus, onLogin, onLogout, authLoading, authErr
         element={
           <ProtectedRoute user={user} allowedRoles={['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']}>
             <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
-              <RegistrarPortal user={user} currentTab="registry" />
+              <RegistrarPortal user={user} currentTab="requests" />
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/registrar/requests"
+        element={
+          <ProtectedRoute user={user} allowedRoles={['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']}>
+            <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
+              <RegistrarPortal user={user} currentTab="requests" />
             </AppLayout>
           </ProtectedRoute>
         }
@@ -242,7 +297,7 @@ function AppRoutes({ user, serverStatus, onLogin, onLogout, authLoading, authErr
         element={
           <ProtectedRoute user={user} allowedRoles={['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']}>
             <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
-              <RegistrarPortal user={user} currentTab="registry" />
+              <RegistrarPortal user={user} currentTab="requests" />
             </AppLayout>
           </ProtectedRoute>
         }
@@ -253,7 +308,18 @@ function AppRoutes({ user, serverStatus, onLogin, onLogout, authLoading, authErr
         element={
           <ProtectedRoute user={user} allowedRoles={['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']}>
             <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
-              <RegistrarPortal user={user} currentTab="approved" />
+              <RegistrarPortal user={user} currentTab="requests" />
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/registrar/corrections"
+        element={
+          <ProtectedRoute user={user} allowedRoles={['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']}>
+            <AppLayout user={user} serverStatus={serverStatus} onLogout={onLogout}>
+              <RegistrarPortal user={user} currentTab="corrections" />
             </AppLayout>
           </ProtectedRoute>
         }

@@ -4,6 +4,7 @@ const {
   studentProfileRepository,
   userRepository,
   departmentRepository,
+  certificateRequestRepository,
   auditLogRepository,
 } = require('../repositories');
 
@@ -50,6 +51,26 @@ const academicCorrectionService = {
         id: activeCorrection.id,
         status: activeCorrection.status,
         created_at: activeCorrection.created_at,
+      };
+      throw error;
+    }
+
+    // 1b. Check if an active certificate request is actively progressing through the issuance workflow
+    const existingRequests = await certificateRequestRepository.findByStudentId(studentProfile.id);
+    const activeCertReq = existingRequests.find((r) =>
+      ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED', 'PENDING_APPROVAL', 'APPROVED', 'ISSUING'].includes(r.status)
+    );
+
+    if (activeCertReq) {
+      const error = new Error(
+        `A certificate request is currently in progress (Status: ${activeCertReq.status}). You cannot submit an academic correction until the certificate request is resolved or revoked.`
+      );
+      error.status = 409;
+      error.code = 'ACTIVE_CERTIFICATE_REQUEST_EXISTS';
+      error.activeRequest = {
+        id: activeCertReq.id,
+        status: activeCertReq.status,
+        created_at: activeCertReq.created_at,
       };
       throw error;
     }

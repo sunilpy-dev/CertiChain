@@ -135,11 +135,18 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   };
 
   useEffect(() => {
-    setActiveTab(currentTab);
-    if (currentTab === 'approved') {
-      setStatusFilter('APPROVED');
-    } else if (currentTab === 'registry') {
-      setStatusFilter('DEPARTMENT_VERIFIED');
+    let normalizedTab = currentTab;
+    if (currentTab === 'approved' || currentTab === 'registry') {
+      normalizedTab = 'requests';
+    }
+    setActiveTab(normalizedTab);
+
+    const params = new URLSearchParams(window.location.search);
+    const urlStatus = params.get('status');
+    if (urlStatus) {
+      setStatusFilter(urlStatus.toUpperCase());
+    } else {
+      setStatusFilter('ALL');
     }
   }, [currentTab]);
 
@@ -992,17 +999,17 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         </div>
       </div>
 
-      {/* View Navigation Switcher */}
+      {/* Primary Workspace View Switcher */}
       <div className="flex border-b border-slate-200 gap-4 text-xs font-semibold overflow-x-auto pb-1">
         <button
-          onClick={() => setActiveTab('registry')}
+          onClick={() => setActiveTab('requests')}
           className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
-            activeTab === 'registry'
+            activeTab === 'requests' || activeTab === 'registry' || activeTab === 'approved'
               ? 'border-[#0B192C] text-[#0B192C] font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Approval Registry ({awaitingApprovalCount})
+          Certificate Requests ({requests.length})
         </button>
         <button
           onClick={() => setActiveTab('corrections')}
@@ -1012,17 +1019,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Academic Corrections ({pendingCorrectionsForRegistrar})
-        </button>
-        <button
-          onClick={() => setActiveTab('approved')}
-          className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
-            activeTab === 'approved'
-              ? 'border-[#0B192C] text-[#0B192C] font-bold'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          Approved Candidates ({approvedCount})
+          Academic Corrections ({corrections.length})
         </button>
         <button
           onClick={() => setActiveTab('students')}
@@ -1371,9 +1368,9 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       )}
 
       {/* ======================================================== */}
-      {/* 3. APPROVAL REGISTRY & APPROVED CANDIDATES VIEW */}
+      {/* 3. CERTIFICATE REQUESTS & APPROVAL REGISTRY VIEW */}
       {/* ======================================================== */}
-      {(activeTab === 'registry' || activeTab === 'approved') && (
+      {(activeTab === 'requests' || activeTab === 'registry' || activeTab === 'approved') && (
         <>
           {/* Phase 5 Preparation Callout Banner */}
           <div className="bg-blue-50/60 p-4 rounded-lg border border-blue-200 text-xs text-slate-700 flex items-start gap-3">

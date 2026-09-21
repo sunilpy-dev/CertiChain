@@ -752,7 +752,8 @@ test('getCertificateById Blockchain Transparency Suite (Phase 7 Step 5)', async 
   });
 
   await t.test('3. Student can retrieve their own ISSUED certificate with blockchain metadata', async () => {
-    const user = { id: USER_STUDENT, role: 'STUDENT', institutionId: INST_ID_1 };
+    const stuRes = await db.query('SELECT user_id FROM student_profiles WHERE id = $1', [studentId]);
+    const user = { id: stuRes.rows[0].user_id, role: 'STUDENT', institutionId: INST_ID_1 };
     const cert = await certificateService.getCertificateById(user, testCertId);
 
     assert.strictEqual(cert.certificate_id, testCertId);
