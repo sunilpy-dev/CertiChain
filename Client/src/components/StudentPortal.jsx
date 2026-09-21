@@ -37,12 +37,26 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   const [profile, setProfile] = useState(null);
   const [requests, setRequests] = useState([]);
   const [certificates, setCertificates] = useState([]);
+  const [corrections, setCorrections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [submitting, setSubmitting] = useState(false);
   const [requestReason, setRequestReason] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
+
+  // Step 4: Academic Correction State
+  const [showCorrectionModal, setShowCorrectionModal] = useState(false);
+  const [submittingCorrection, setSubmittingCorrection] = useState(false);
+  const [correctionForm, setCorrectionForm] = useState({
+    proposedFullName: '',
+    proposedRollNumber: '',
+    proposedCourse: '',
+    proposedGraduationYear: 2026,
+    proposedCgpa: '',
+    proposedGrade: '',
+    correctionReason: '',
+  });
 
   const formatDateTime = (dateVal) => {
     if (!dateVal) return '—';
@@ -71,10 +85,11 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [profileRes, requestsRes, certsRes] = await Promise.all([
+      const [profileRes, requestsRes, certsRes, correctionsRes] = await Promise.all([
         api.getStudentProfile().catch(() => null),
         api.listCertificateRequests().catch(() => ({ requests: [] })),
         api.getMyCertificates().catch(() => ({ certificates: [] })),
+        api.listAcademicCorrections().catch(() => ({ corrections: [] })),
       ]);
 
       if (profileRes?.profile) {
@@ -82,6 +97,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
       }
       setRequests(requestsRes?.requests || []);
       setCertificates(certsRes?.certificates || (Array.isArray(certsRes) ? certsRes : []));
+      setCorrections(correctionsRes?.corrections || []);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -92,6 +108,48 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   useEffect(() => {
     fetchData();
   }, []);
+
+  const handleOpenCorrectionModal = () => {
+    setCorrectionForm({
+      proposedFullName: profile?.fullName || '',
+      proposedRollNumber: profile?.rollNumber || '',
+      proposedCourse: profile?.course || '',
+      proposedGraduationYear: profile?.graduationYear || 2026,
+      proposedCgpa: profile?.cgpa || '',
+      proposedGrade: profile?.grade || '',
+      correctionReason: '',
+    });
+    setShowCorrectionModal(true);
+  };
+
+  const handleSubmitCorrection = async (e) => {
+    e.preventDefault();
+    setSubmittingCorrection(true);
+    setFeedback(null);
+
+    try {
+      await api.createAcademicCorrection({
+        proposed_full_name: correctionForm.proposedFullName,
+        proposed_roll_number: correctionForm.proposedRollNumber,
+        proposed_course: correctionForm.proposedCourse,
+        proposed_graduation_year: correctionForm.proposedGraduationYear,
+        proposed_cgpa: correctionForm.proposedCgpa,
+        proposed_grade: correctionForm.proposedGrade,
+        correction_reason: correctionForm.correctionReason,
+      });
+
+      setShowCorrectionModal(false);
+      setFeedback({
+        type: 'success',
+        message: 'Academic correction request submitted successfully! Your department will evaluate the proposed changes.',
+      });
+      await fetchData();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setSubmittingCorrection(false);
+    }
+  };
 
   const handleCreateRequest = async (e) => {
     e.preventDefault();
@@ -131,12 +189,35 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
     );
   }
 
+  // Active Request Calculation
   const activeRequest = requests.find((r) =>
     ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED', 'PENDING_APPROVAL', 'APPROVED', 'ISSUING', 'ISSUED'].includes(r.status)
   );
   const hasActiveRequest = Boolean(activeRequest);
   const latestRequest = requests.length > 0 ? requests[0] : null;
   const isLatestRejected = latestRequest?.status === 'REJECTED' && !hasActiveRequest;
+
+  // Active Correction & Eligibility Calculation (Step 4)
+  const activeCorrection = corrections.find((c) =>
+    ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED'].includes(c.status)
+  );
+  const hasActiveCorrection = Boolean(activeCorrection);
+  const latestCorrection = corrections.length > 0 ? corrections[0] : null;
+
+  // Revocation & Correction Requirement Detection
+  const revokedRequests = requests.filter((r) => r.status === 'REVOKED');
+  const hasRevokedCert = certificates.some((c) => c.status === 'REVOKED') || revokedRequests.length > 0;
+  const latestRevokedRequest = revokedRequests[0];
+  const revocationTime = latestRevokedRequest
+    ? new Date(latestRevokedRequest.updated_at || latestRevokedRequest.created_at).getTime()
+    : 0;
+
+  const approvedCorrectionAfterRevocation = corrections.find(
+    (c) => c.status === 'APPROVED' && (!latestRevokedRequest || new Date(c.approved_at || c.updated_at).getTime() >= revocationTime)
+  );
+
+  const isRevokedWithoutCorrection = hasRevokedCert && !approvedCorrectionAfterRevocation;
+  const isEligibleForCert = !hasActiveRequest && !hasActiveCorrection && !isRevokedWithoutCorrection;
 
   const filteredRequests = requests.filter((req) => {
     if (statusFilter === 'ALL') return true;
@@ -179,20 +260,134 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 <RefreshCw className="w-4 h-4" />
               </button>
               <button
-                onClick={() => !hasActiveRequest && setShowModal(true)}
-                disabled={hasActiveRequest}
-                title={hasActiveRequest ? 'You already have an active certificate request in progress' : 'Submit a new certificate request'}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
+                onClick={handleOpenCorrectionModal}
+                disabled={hasActiveCorrection}
+                title={hasActiveCorrection ? 'Academic correction in progress' : 'Submit an academic record correction request'}
+                className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-semibold rounded transition-colors shadow-xs ${
+                  hasActiveCorrection
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
+                    : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-50 cursor-pointer'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-amber-600" />
+                <span>Request Correction</span>
+              </button>
+              <button
+                onClick={() => isEligibleForCert && setShowModal(true)}
+                disabled={!isEligibleForCert}
+                title={
                   hasActiveRequest
+                    ? 'You already have an active certificate request in progress'
+                    : hasActiveCorrection
+                    ? 'Academic correction in progress. Certificate request blocked until approval.'
+                    : isRevokedWithoutCorrection
+                    ? 'Your previous certificate was revoked. Submit and approve an Academic Correction Request first.'
+                    : 'Submit a new certificate request'
+                }
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
+                  !isEligibleForCert
                     ? 'bg-slate-400 cursor-not-allowed opacity-75'
                     : 'bg-[#0B192C] hover:bg-[#1E3E62] cursor-pointer'
                 }`}
               >
                 <Send className="w-4 h-4" />
-                <span>{hasActiveRequest ? 'Request In Progress' : 'Request Certificate'}</span>
+                <span>
+                  {hasActiveRequest
+                    ? 'Request In Progress'
+                    : hasActiveCorrection
+                    ? 'Correction In Progress'
+                    : isRevokedWithoutCorrection
+                    ? 'Correction Required'
+                    : 'Request Certificate'}
+                </span>
               </button>
             </div>
           </div>
+
+          {/* Revocation Warning Banner (Correction Required) */}
+          {isRevokedWithoutCorrection && (
+            <div className="bg-rose-50 border border-rose-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-rose-100 text-rose-900 rounded shrink-0">
+                  <AlertCircle className="w-5 h-5 text-rose-600" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-rose-950 flex items-center gap-2">
+                    <span>Certificate Revoked — Academic Correction Required</span>
+                    <StatusBadge status="REVOKED" />
+                  </div>
+                  <div className="text-[11px] text-rose-800 mt-0.5">
+                    Your previous degree certificate was revoked. You must submit an Academic Correction Request and have it verified by your Department and approved by the Registrar before requesting a new certificate.
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={handleOpenCorrectionModal}
+                disabled={hasActiveCorrection}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Request Academic Correction</span>
+              </button>
+            </div>
+          )}
+
+          {/* Active Correction Status Banner */}
+          {hasActiveCorrection && activeCorrection && (
+            <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-amber-100 text-amber-900 rounded shrink-0">
+                  <Clock className="w-5 h-5 text-amber-700" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-amber-950 flex items-center gap-2">
+                    <span>Academic Correction Request In Progress</span>
+                    <StatusBadge status={activeCorrection.status} />
+                  </div>
+                  <div className="text-[11px] text-amber-800 mt-0.5">
+                    Submitted on {formatDateTime(activeCorrection.created_at)}. Degree certificate requests are locked until your Department and the Registrar complete the evaluation and approval.
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => onSelectTab && onSelectTab('requests')}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 hover:text-amber-950 underline self-start sm:self-auto cursor-pointer"
+              >
+                <span>View Correction Status</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Approved Correction Notification Banner (Unlocked Eligibility) */}
+          {approvedCorrectionAfterRevocation && !hasActiveRequest && (
+            <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-emerald-100 text-emerald-900 rounded shrink-0">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-700" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-emerald-950 flex items-center gap-2">
+                    <span>Academic Records Corrected</span>
+                    <StatusBadge status="APPROVED" />
+                  </div>
+                  <div className="text-[11px] text-emerald-800 mt-0.5">
+                    Your academic correction has been officially approved and your institutional records are updated! You may now request a new degree certificate.
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setShowModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0 transition-colors"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Request New Certificate</span>
+              </button>
+            </div>
+          )}
 
           {/* Active Request Status Banner */}
           {hasActiveRequest && activeRequest && (
@@ -242,8 +437,9 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               </div>
 
               <button
-                onClick={() => setShowModal(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0"
+                onClick={() => isEligibleForCert && setShowModal(true)}
+                disabled={!isEligibleForCert}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0 disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Submit New Request</span>
@@ -271,6 +467,14 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 </div>
 
                 <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+                  <button
+                    onClick={handleOpenCorrectionModal}
+                    disabled={hasActiveCorrection}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3 h-3 text-amber-300" />
+                    <span>Request Correction</span>
+                  </button>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 text-xs font-semibold">
                     <Lock className="w-3 h-3 text-emerald-300" />
                     <span>Institutional Verified</span>
@@ -401,20 +605,98 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 <RefreshCw className="w-4 h-4" />
               </button>
               <button
-                onClick={() => !hasActiveRequest && setShowModal(true)}
-                disabled={hasActiveRequest}
-                title={hasActiveRequest ? 'An active certificate request is currently in progress' : 'Submit a new certificate request'}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
+                onClick={handleOpenCorrectionModal}
+                disabled={hasActiveCorrection}
+                title={hasActiveCorrection ? 'Academic correction in progress' : 'Submit an academic record correction request'}
+                className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-semibold rounded transition-colors shadow-xs ${
+                  hasActiveCorrection
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
+                    : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-50 cursor-pointer'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-amber-600" />
+                <span>Request Correction</span>
+              </button>
+              <button
+                onClick={() => isEligibleForCert && setShowModal(true)}
+                disabled={!isEligibleForCert}
+                title={
                   hasActiveRequest
+                    ? 'An active certificate request is currently in progress'
+                    : hasActiveCorrection
+                    ? 'Academic correction in progress. Certificate request blocked until approval.'
+                    : isRevokedWithoutCorrection
+                    ? 'Certificate revoked. Submit and approve an Academic Correction Request first.'
+                    : 'Submit a new certificate request'
+                }
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
+                  !isEligibleForCert
                     ? 'bg-slate-400 cursor-not-allowed opacity-75'
                     : 'bg-[#0B192C] hover:bg-[#1E3E62] cursor-pointer'
                 }`}
               >
                 <Plus className="w-4 h-4" />
-                <span>{hasActiveRequest ? 'Request In Progress' : 'New Request'}</span>
+                <span>
+                  {hasActiveRequest
+                    ? 'Request In Progress'
+                    : hasActiveCorrection
+                    ? 'Correction In Progress'
+                    : isRevokedWithoutCorrection
+                    ? 'Correction Required'
+                    : 'New Request'}
+                </span>
               </button>
             </div>
           </div>
+
+          {/* Revocation Warning Banner (Correction Required) */}
+          {isRevokedWithoutCorrection && (
+            <div className="bg-rose-50 border border-rose-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-rose-100 text-rose-900 rounded shrink-0">
+                  <AlertCircle className="w-5 h-5 text-rose-600" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-rose-950 flex items-center gap-2">
+                    <span>Certificate Revoked — Academic Correction Required</span>
+                    <StatusBadge status="REVOKED" />
+                  </div>
+                  <div className="text-[11px] text-rose-800 mt-0.5">
+                    Your previous certificate was revoked. You must submit an Academic Correction Request and have it approved before submitting a new certificate request.
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={handleOpenCorrectionModal}
+                disabled={hasActiveCorrection}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Request Academic Correction</span>
+              </button>
+            </div>
+          )}
+
+          {/* Active Correction Status Banner */}
+          {hasActiveCorrection && activeCorrection && (
+            <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 bg-amber-100 text-amber-900 rounded shrink-0">
+                  <Clock className="w-5 h-5 text-amber-700" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-amber-950 flex items-center gap-2">
+                    <span>Academic Correction In Progress</span>
+                    <StatusBadge status={activeCorrection.status} />
+                  </div>
+                  <div className="text-[11px] text-amber-800 mt-0.5">
+                    Your correction request is under review. Degree certificate requests are blocked until approval.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Active Request Notice Banner */}
           {hasActiveRequest && activeRequest && (
@@ -1064,10 +1346,170 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               </div>
             )}
           </div>
+
+          {/* Academic Correction History Card */}
+          <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden mt-6">
+            <div className="p-4 sm:p-6 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-amber-600" />
+                  <h2 className="font-serif-academic text-lg font-bold text-[#0B192C]">
+                    Academic Correction Requests
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Official history of academic profile modifications, department verifications, and registrar approvals.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                <button
+                  onClick={handleOpenCorrectionModal}
+                  disabled={hasActiveCorrection}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded shadow-xs transition-colors cursor-pointer ${
+                    hasActiveCorrection
+                      ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
+                      : 'bg-[#0B192C] text-white hover:bg-[#1E3E62]'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{hasActiveCorrection ? 'Correction Pending' : 'Request Correction'}</span>
+                </button>
+              </div>
+            </div>
+
+            {corrections.length === 0 ? (
+              <div className="p-8 text-center text-slate-500">
+                <ShieldCheck className="w-10 h-10 mx-auto mb-2 text-slate-300" />
+                <h3 className="text-sm font-bold text-slate-700">No Academic Corrections Requested</h3>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                  Your academic record has not had any correction requests. If your credentials need updating or your certificate was revoked, submit a correction request above.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {corrections.map((corr) => (
+                  <div key={corr.id} className="p-4 sm:p-6 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="flex items-start sm:items-center gap-3 min-w-0">
+                        <div className="p-2.5 bg-amber-50 text-amber-800 rounded border border-amber-200 shrink-0">
+                          <Sparkles className="w-5 h-5 text-amber-700" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
+                            <span>Correction #{corr.id}</span>
+                            <span className="text-xs text-slate-400 font-normal">•</span>
+                            <span className="text-xs text-slate-600 font-medium">Submitted {formatDateTime(corr.created_at)}</span>
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            Reason: <span className="text-slate-700 italic font-medium">{corr.correction_reason}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 self-start sm:self-auto">
+                        <StatusBadge status={corr.status} />
+                      </div>
+                    </div>
+
+                    {/* Proposed vs Current Summary */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 p-3 rounded border border-slate-200">
+                      <div>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Name</span>
+                        <span className="font-bold text-slate-800 truncate block">{corr.proposed_full_name}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Roll No</span>
+                        <span className="font-mono text-slate-800 font-bold block">{corr.proposed_roll_number}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Course</span>
+                        <span className="text-slate-800 font-medium truncate block">{corr.proposed_course}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Grad Year</span>
+                        <span className="text-slate-800 font-bold block">{corr.proposed_graduation_year}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block">CGPA</span>
+                        <span className="text-slate-800 font-extrabold block">{corr.proposed_cgpa}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Grade</span>
+                        <span className="text-slate-800 font-semibold block">{corr.proposed_grade || '—'}</span>
+                      </div>
+                    </div>
+
+                    {/* Verification Details */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">
+                      <div className="p-3 bg-slate-50 rounded border border-slate-200">
+                        <div className="text-[10px] uppercase font-bold text-slate-400 mb-1">
+                          1. Department Officer Verification
+                        </div>
+                        {corr.verified_at ? (
+                          <div className="flex items-center gap-1.5 text-emerald-800 font-medium">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>Verified on {formatDateTime(corr.verified_at)}</span>
+                          </div>
+                        ) : corr.status === 'REJECTED' && !corr.verified_at ? (
+                          <div className="flex items-center gap-1.5 text-rose-800 font-medium">
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                            <span>Rejected by Department Officer</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 text-slate-500">
+                            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>Awaiting Department Verification</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-3 bg-slate-50 rounded border border-slate-200">
+                        <div className="text-[10px] uppercase font-bold text-slate-400 mb-1">
+                          2. Registrar Record Update & Approval
+                        </div>
+                        {corr.approved_at ? (
+                          <div className="flex items-center gap-1.5 text-emerald-800 font-medium">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>Approved & Updated on {formatDateTime(corr.approved_at)}</span>
+                          </div>
+                        ) : corr.status === 'REJECTED' && corr.verified_at ? (
+                          <div className="flex items-center gap-1.5 text-rose-800 font-medium">
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                            <span>Rejected by Registrar</span>
+                          </div>
+                        ) : corr.status === 'DEPARTMENT_VERIFIED' ? (
+                          <div className="flex items-center gap-1.5 text-amber-800 font-medium">
+                            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>Pending Final Registrar Review & Database Update</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 text-slate-400">
+                            <Clock className="w-4 h-4 shrink-0" />
+                            <span>Awaiting Stage 1 Verification</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {corr.rejection_reason && (
+                      <div className="bg-rose-50 p-3 rounded border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold">Rejection Feedback: </span>
+                          {corr.rejection_reason}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </>
       )}
 
-      {/* New Request Modal */}
+      {/* New Certificate Request Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-lg border border-slate-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
@@ -1139,6 +1581,186 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>{submitting ? 'Submitting...' : 'Submit Request'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Step 4: Academic Correction Modal */}
+      {showCorrectionModal && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-slate-300 max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-amber-600" />
+                <div>
+                  <h3 className="font-serif-academic text-lg font-bold text-[#0B192C]">
+                    Submit Academic Correction Request
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Propose corrections to your official institutional academic record.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowCorrectionModal(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitCorrection} className="space-y-4">
+              <div className="p-3 bg-amber-50 rounded border border-amber-200 text-xs text-amber-900">
+                <span className="font-bold">Multi-Stage Governance Notice:</span> Proposed modifications are submitted to your Department Officer for evidence verification, followed by Registrar authoritative review before records are updated.
+              </div>
+
+              {/* Side-by-side or clear fields comparison */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Full Name */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-semibold text-slate-700 uppercase tracking-wider text-[11px]">
+                      Full Name *
+                    </label>
+                    <span className="text-slate-400 text-[10px]">Current: {profile?.fullName}</span>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={correctionForm.proposedFullName}
+                    onChange={(e) => setCorrectionForm({ ...correctionForm, proposedFullName: e.target.value })}
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                    placeholder="Enter correct full name"
+                  />
+                </div>
+
+                {/* Roll Number */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-semibold text-slate-700 uppercase tracking-wider text-[11px]">
+                      Roll Number *
+                    </label>
+                    <span className="text-slate-400 text-[10px]">Current: {profile?.rollNumber}</span>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={correctionForm.proposedRollNumber}
+                    onChange={(e) => setCorrectionForm({ ...correctionForm, proposedRollNumber: e.target.value })}
+                    className="w-full px-3.5 py-2 text-xs font-mono rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                    placeholder="Enter correct roll number"
+                  />
+                </div>
+
+                {/* Degree Course */}
+                <div className="space-y-1 sm:col-span-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-semibold text-slate-700 uppercase tracking-wider text-[11px]">
+                      Degree / Program *
+                    </label>
+                    <span className="text-slate-400 text-[10px]">Current: {profile?.course}</span>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={correctionForm.proposedCourse}
+                    onChange={(e) => setCorrectionForm({ ...correctionForm, proposedCourse: e.target.value })}
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                    placeholder="Enter correct degree program name"
+                  />
+                </div>
+
+                {/* Graduation Year */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-semibold text-slate-700 uppercase tracking-wider text-[11px]">
+                      Graduation Year *
+                    </label>
+                    <span className="text-slate-400 text-[10px]">Current: {profile?.graduationYear}</span>
+                  </div>
+                  <input
+                    type="number"
+                    required
+                    min={2000}
+                    max={2100}
+                    value={correctionForm.proposedGraduationYear}
+                    onChange={(e) => setCorrectionForm({ ...correctionForm, proposedGraduationYear: parseInt(e.target.value, 10) || '' })}
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                  />
+                </div>
+
+                {/* CGPA */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-semibold text-slate-700 uppercase tracking-wider text-[11px]">
+                      CGPA * (0.00 - 10.00)
+                    </label>
+                    <span className="text-slate-400 text-[10px]">Current: {profile?.cgpa}</span>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="10"
+                    required
+                    value={correctionForm.proposedCgpa}
+                    onChange={(e) => setCorrectionForm({ ...correctionForm, proposedCgpa: e.target.value })}
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                    placeholder="e.g. 8.75"
+                  />
+                </div>
+
+                {/* Grade */}
+                <div className="space-y-1 sm:col-span-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-semibold text-slate-700 uppercase tracking-wider text-[11px]">
+                      Academic Grade / Classification
+                    </label>
+                    <span className="text-slate-400 text-[10px]">Current: {profile?.grade || '—'}</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={correctionForm.proposedGrade}
+                    onChange={(e) => setCorrectionForm({ ...correctionForm, proposedGrade: e.target.value })}
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                    placeholder="e.g. First Class with Distinction"
+                  />
+                </div>
+
+                {/* Reason for Correction */}
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider text-[11px]">
+                    Reason & Justification for Correction *
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={correctionForm.correctionReason}
+                    onChange={(e) => setCorrectionForm({ ...correctionForm, correctionReason: e.target.value })}
+                    placeholder="Detailed explanation of the correction (e.g. Typographical error in name spelling, revaluation CGPA revision, certificate revocation remedy)."
+                    className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] focus:ring-1 focus:ring-[#0B192C] outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowCorrectionModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingCorrection}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{submittingCorrection ? 'Submitting...' : 'Submit Academic Correction'}</span>
                 </button>
               </div>
             </form>

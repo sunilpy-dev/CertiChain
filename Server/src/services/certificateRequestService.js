@@ -1,6 +1,7 @@
 const {
   certificateRequestRepository,
   studentProfileRepository,
+  academicCorrectionRepository,
   auditLogRepository,
 } = require('../repositories');
 
@@ -24,7 +25,7 @@ const certificateRequestService = {
       throw error;
     }
 
-    // Enforce single active request constraint: block if request is in active lifecycle
+    // 1. Enforce single active request constraint: block if request is in active lifecycle
     const existingRequests = await certificateRequestRepository.findByStudentId(studentProfile.id);
     const activeRequest = existingRequests.find((r) =>
       ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED', 'PENDING_APPROVAL', 'APPROVED', 'ISSUING', 'ISSUED'].includes(r.status)
@@ -42,6 +43,41 @@ const certificateRequestService = {
         created_at: activeRequest.created_at,
       };
       throw error;
+    }
+
+    // 2. Block certificate request creation while an academic correction is in progress
+    const existingCorrections = await academicCorrectionRepository.findByStudentId(studentProfile.id);
+    const inProgressCorrection = existingCorrections.find((c) =>
+      ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED'].includes(c.status)
+    );
+
+    if (inProgressCorrection) {
+      const error = new Error(
+        'An academic correction request is currently under review. Please wait until your correction is resolved before requesting a certificate.'
+      );
+      error.status = 409;
+      error.code = 'CORRECTION_IN_PROGRESS';
+      throw error;
+    }
+
+    // 3. If student has a REVOKED certificate, require an APPROVED academic correction after revocation
+    const revokedRequests = existingRequests.filter((r) => r.status === 'REVOKED');
+    if (revokedRequests.length > 0) {
+      const latestRevokedRequest = revokedRequests[0]; // sorted DESC by created_at
+      const revocationTime = new Date(latestRevokedRequest.updated_at || latestRevokedRequest.created_at).getTime();
+
+      const approvedCorrection = existingCorrections.find(
+        (c) => c.status === 'APPROVED' && new Date(c.approved_at || c.updated_at).getTime() >= revocationTime
+      );
+
+      if (!approvedCorrection) {
+        const error = new Error(
+          'The certificate was revoked. Please submit and complete an Academic Correction request before requesting a new certificate.'
+        );
+        error.status = 403;
+        error.code = 'REVOKED_CERTIFICATE_CORRECTION_REQUIRED';
+        throw error;
+      }
     }
 
     const newRequest = await certificateRequestRepository.create({

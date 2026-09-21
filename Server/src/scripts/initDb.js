@@ -217,6 +217,30 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 9. academic_corrections
+CREATE TABLE IF NOT EXISTS academic_corrections (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    student_id UUID NOT NULL REFERENCES student_profiles(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    institution_id UUID NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    department_id UUID NOT NULL REFERENCES departments(id) ON DELETE RESTRICT,
+    proposed_full_name VARCHAR(255),
+    proposed_roll_number VARCHAR(100),
+    proposed_course VARCHAR(255),
+    proposed_graduation_year SMALLINT,
+    proposed_cgpa NUMERIC(4,2),
+    proposed_grade VARCHAR(50),
+    correction_reason TEXT NOT NULL,
+    rejection_reason TEXT,
+    status VARCHAR(50) NOT NULL DEFAULT 'PENDING_VERIFICATION',
+    verified_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    verified_at TIMESTAMPTZ,
+    approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_institutions_code ON institutions(code);
@@ -231,6 +255,9 @@ CREATE INDEX IF NOT EXISTS idx_blockchain_tx_hash ON blockchain_transactions(tra
 CREATE INDEX IF NOT EXISTS idx_blockchain_tx_cert_id ON blockchain_transactions(certificate_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_academic_corrections_student ON academic_corrections(student_id);
+CREATE INDEX IF NOT EXISTS idx_academic_corrections_dept_status ON academic_corrections(department_id, status);
+CREATE INDEX IF NOT EXISTS idx_academic_corrections_inst_status ON academic_corrections(institution_id, status);
 `;
 
 const seedSql = `-- Development Seed Data
@@ -253,10 +280,10 @@ ON CONFLICT (institution_id, code) DO NOTHING;
 
 INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
 VALUES
-    ('f0000000-0000-0000-0000-000000000001', NULL, NULL, 'PLATFORM_ADMIN', 'Platform Administrator', 'admin@certichain.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true),
-    ('f0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', NULL, 'INSTITUTION_ADMIN', 'Dr. Rajesh Registrar', 'registrar@nit.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true),
-    ('f0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'DEPARTMENT_OFFICER', 'Prof. Sunita Sharma', 'officer.cse@nit.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true),
-    ('f0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Aarav Kumar', 'aarav.kumar@student.nit.local', '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+    ('f0000000-0000-0000-0000-000000000001', NULL, NULL, 'PLATFORM_ADMIN', 'Platform Administrator', 'admin@certichain.local', '$2b$10$vzaz9bOwRbBHczlwyyWbUuy8UAuxit/GaVkWzsZAI5Eyj6XfXbw6K', true),
+    ('f0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', NULL, 'INSTITUTION_ADMIN', 'Dr. Rajesh Registrar', 'registrar@nit.local', '$2b$10$vzaz9bOwRbBHczlwyyWbUuy8UAuxit/GaVkWzsZAI5Eyj6XfXbw6K', true),
+    ('f0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'DEPARTMENT_OFFICER', 'Prof. Sunita Sharma', 'officer.cse@nit.local', '$2b$10$vzaz9bOwRbBHczlwyyWbUuy8UAuxit/GaVkWzsZAI5Eyj6XfXbw6K', true),
+    ('f0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Aarav Kumar', 'aarav.kumar@student.nit.local', '$2b$10$vzaz9bOwRbBHczlwyyWbUuy8UAuxit/GaVkWzsZAI5Eyj6XfXbw6K', true)
 ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)

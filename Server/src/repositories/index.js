@@ -1,4 +1,4 @@
-﻿const institutionRepository = require('./institutionRepository');
+const institutionRepository = require('./institutionRepository');
 const departmentRepository = require('./departmentRepository');
 const userRepository = require('./userRepository');
 const studentProfileRepository = require('./studentProfileRepository');
@@ -6,6 +6,7 @@ const certificateRequestRepository = require('./certificateRequestRepository');
 const certificateRepository = require('./certificateRepository');
 const blockchainTransactionRepository = require('./blockchainTransactionRepository');
 const auditLogRepository = require('./auditLogRepository');
+const academicCorrectionRepository = require('./academicCorrectionRepository');
 
 module.exports = {
   institutionRepository,
@@ -16,4 +17,5 @@ module.exports = {
   certificateRepository,
   blockchainTransactionRepository,
   auditLogRepository,
+  academicCorrectionRepository,
 };

@@ -75,6 +75,16 @@ CREATE TABLE IF NOT EXISTS institutions (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Safe migration for existing databases
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns 
+        WHERE table_name = 'institutions' AND column_name = 'email_domain'
+    ) THEN
+        ALTER TABLE institutions ADD COLUMN email_domain VARCHAR(100);
+    END IF;
+END $$;
+
 -- 2. departments
 CREATE TABLE IF NOT EXISTS departments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -203,6 +213,30 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 9. academic_corrections
+CREATE TABLE IF NOT EXISTS academic_corrections (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    student_id UUID NOT NULL REFERENCES student_profiles(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    institution_id UUID NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    department_id UUID NOT NULL REFERENCES departments(id) ON DELETE RESTRICT,
+    proposed_full_name VARCHAR(255),
+    proposed_roll_number VARCHAR(100),
+    proposed_course VARCHAR(255),
+    proposed_graduation_year SMALLINT,
+    proposed_cgpa NUMERIC(4,2),
+    proposed_grade VARCHAR(50),
+    correction_reason TEXT NOT NULL,
+    rejection_reason TEXT,
+    status VARCHAR(50) NOT NULL DEFAULT 'PENDING_VERIFICATION',
+    verified_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    verified_at TIMESTAMPTZ,
+    approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_institutions_code ON institutions(code);
@@ -217,3 +251,6 @@ CREATE INDEX IF NOT EXISTS idx_blockchain_tx_hash ON blockchain_transactions(tra
 CREATE INDEX IF NOT EXISTS idx_blockchain_tx_cert_id ON blockchain_transactions(certificate_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_academic_corrections_student ON academic_corrections(student_id);
+CREATE INDEX IF NOT EXISTS idx_academic_corrections_dept_status ON academic_corrections(department_id, status);
+CREATE INDEX IF NOT EXISTS idx_academic_corrections_inst_status ON academic_corrections(institution_id, status);

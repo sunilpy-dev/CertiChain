@@ -90,6 +90,40 @@ export const api = {
       method: 'POST',
     }),
 
+  // Academic Corrections (Step 4)
+  listAcademicCorrections: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.append('status', params.status);
+    if (params.departmentId) query.append('departmentId', params.departmentId);
+    if (params.institutionId) query.append('institutionId', params.institutionId);
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return request(`/academic-corrections${queryString}`);
+  },
+
+  getAcademicCorrection: (id) => request(`/academic-corrections/${id}`),
+
+  createAcademicCorrection: (data) =>
+    request('/academic-corrections', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  verifyAcademicCorrection: (id) =>
+    request(`/academic-corrections/${id}/verify`, {
+      method: 'POST',
+    }),
+
+  rejectAcademicCorrection: (id, reason) =>
+    request(`/academic-corrections/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  approveAcademicCorrection: (id) =>
+    request(`/academic-corrections/${id}/approve`, {
+      method: 'POST',
+    }),
+
   // Phase 5: Certificate Generation & Download
   generateCertificate: (requestId) =>
     request(`/certificate-requests/${requestId}/generate`, {

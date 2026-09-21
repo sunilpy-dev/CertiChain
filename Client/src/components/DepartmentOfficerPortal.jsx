@@ -42,12 +42,16 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
   const [activeTab, setActiveTab] = useState(currentTab);
   const [requests, setRequests] = useState([]);
   const [students, setStudents] = useState([]);
+  const [corrections, setCorrections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [rejectingRequest, setRejectingRequest] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [selectedCorrection, setSelectedCorrection] = useState(null);
+  const [rejectingCorrection, setRejectingCorrection] = useState(null);
+  const [correctionRejectionReason, setCorrectionRejectionReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
   // Student Provisioning Modal State
@@ -80,12 +84,14 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
     setLoading(true);
     setFeedback(null);
     try {
-      const [reqRes, stuRes] = await Promise.all([
+      const [reqRes, stuRes, corrRes] = await Promise.all([
         api.listCertificateRequests().catch(() => ({ requests: [] })),
         api.listStudents().catch(() => ({ students: [] })),
+        api.listAcademicCorrections().catch(() => ({ corrections: [] })),
       ]);
       setRequests(reqRes?.requests || []);
       setStudents(stuRes?.students || []);
+      setCorrections(corrRes?.corrections || []);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -96,6 +102,47 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
   useEffect(() => {
     fetchData();
   }, []);
+
+  const handleVerifyCorrection = async (correctionId) => {
+    setActionLoading(true);
+    setFeedback(null);
+    try {
+      await api.verifyAcademicCorrection(correctionId);
+      setFeedback({
+        type: 'success',
+        message: 'Academic correction verified successfully! Forwarded to Registrar for authoritative record update.',
+      });
+      setSelectedCorrection(null);
+      await fetchData();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRejectCorrection = async (e) => {
+    e.preventDefault();
+    if (!correctionRejectionReason.trim() || !rejectingCorrection) return;
+
+    setActionLoading(true);
+    setFeedback(null);
+    try {
+      await api.rejectAcademicCorrection(rejectingCorrection.id, correctionRejectionReason.trim());
+      setFeedback({
+        type: 'success',
+        message: `Academic correction #${rejectingCorrection.id} rejected.`,
+      });
+      setRejectingCorrection(null);
+      setCorrectionRejectionReason('');
+      setSelectedCorrection(null);
+      await fetchData();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const handleVerify = async (requestId) => {
     setActionLoading(true);
@@ -217,6 +264,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
   const verifiedCount = requests.filter(
     (r) => r.status === 'DEPARTMENT_VERIFIED' || r.status === 'APPROVED'
   ).length;
+  const pendingCorrectionsCount = corrections.filter((c) => c.status === 'PENDING_VERIFICATION').length;
 
   return (
     <div className="space-y-6">
@@ -233,6 +281,8 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
           <h1 className="font-serif-academic text-2xl sm:text-3xl font-bold text-[#0B192C] tracking-tight">
             {activeTab === 'students'
               ? 'Department Student Registry & Enrollment'
+              : activeTab === 'corrections'
+              ? 'Student Academic Corrections Queue'
               : activeTab === 'history'
               ? 'Department Review Records'
               : 'Department Verification Queue'}
@@ -240,6 +290,8 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             {activeTab === 'students'
               ? `Departmental student roster for ${user?.departmentName || 'your department'}.`
+              : activeTab === 'corrections'
+              ? 'Verify student academic correction requests against departmental evidence before Registrar update.'
               : activeTab === 'history'
               ? 'Historical archive of evaluated and verified candidate requests.'
               : 'Evaluate academic records and verify degree eligibility prior to Registrar approval.'}
@@ -267,7 +319,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
       </div>
 
       {/* Metrics Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -277,6 +329,18 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
           </div>
           <div className="p-3 bg-amber-50 text-amber-700 rounded border border-amber-200/60">
             <Clock className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between">
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Pending Corrections
+            </div>
+            <div className="text-2xl font-extrabold text-indigo-600 mt-1">{pendingCorrectionsCount}</div>
+          </div>
+          <div className="p-3 bg-indigo-50 text-indigo-700 rounded border border-indigo-200/60">
+            <FileCheck2 className="w-5 h-5" />
           </div>
         </div>
 
@@ -295,7 +359,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Enrolled Department Students
+              Enrolled Students
             </div>
             <div className="text-2xl font-extrabold text-[#0B192C] mt-1">{students.length}</div>
           </div>
@@ -316,6 +380,16 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
           }`}
         >
           Verification Queue ({pendingCount})
+        </button>
+        <button
+          onClick={() => setActiveTab('corrections')}
+          className={`pb-2.5 transition-colors border-b-2 whitespace-nowrap cursor-pointer ${
+            activeTab === 'corrections'
+              ? 'border-[#0B192C] text-[#0B192C] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Academic Corrections ({pendingCorrectionsCount})
         </button>
         <button
           onClick={() => setActiveTab('history')}
@@ -489,7 +563,165 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
       )}
 
       {/* ======================================================== */}
-      {/* 2. VERIFICATION QUEUE & REVIEW HISTORY TABS */}
+      {/* 2. ACADEMIC CORRECTIONS TAB */}
+      {/* ======================================================== */}
+      {activeTab === 'corrections' && (
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
+            <div className="relative w-full sm:w-80">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search student, roll number..."
+                className="w-full pl-9 pr-3 py-1.5 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none"
+              />
+            </div>
+            <div className="text-xs font-semibold text-slate-600">
+              Showing {corrections.length} correction requests
+            </div>
+          </div>
+
+          <div className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+            {loading ? (
+              <div className="p-12 text-center text-slate-500">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#0B192C]" />
+                <p className="text-xs font-semibold">Loading Academic Corrections...</p>
+              </div>
+            ) : corrections.length === 0 ? (
+              <div className="p-12 text-center text-slate-500">
+                <FileCheck2 className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                <p className="text-sm font-bold text-slate-700">No Academic Correction Requests</p>
+                <p className="text-xs text-slate-500 mt-1">No pending student academic correction submissions for this department.</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {corrections
+                  .filter((c) => {
+                    if (!searchQuery) return true;
+                    const q = searchQuery.toLowerCase();
+                    return (
+                      c.student_name?.toLowerCase().includes(q) ||
+                      c.roll_number?.toLowerCase().includes(q) ||
+                      c.proposed_full_name?.toLowerCase().includes(q) ||
+                      c.proposed_roll_number?.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((corr) => {
+                    const isPending = corr.status === 'PENDING_VERIFICATION';
+                    return (
+                      <div key={corr.id} className="p-4 sm:p-6 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                          <div className="flex items-start sm:items-center gap-3 min-w-0">
+                            <div className="p-2.5 bg-indigo-50 text-indigo-700 rounded border border-indigo-200 shrink-0">
+                              <FileCheck2 className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
+                                <span>{corr.student_name || corr.proposed_full_name}</span>
+                                <span className="font-mono text-xs text-[#0B192C] font-semibold">
+                                  ({corr.roll_number || corr.proposed_roll_number})
+                                </span>
+                                <span className="text-xs text-slate-400 font-normal">•</span>
+                                <span className="text-xs text-slate-500">Correction #{corr.id}</span>
+                              </div>
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                Submitted {formatDateTime(corr.created_at)} • Reason:{' '}
+                                <span className="text-slate-700 italic font-medium">{corr.correction_reason}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+                            <StatusBadge status={corr.status} />
+                          </div>
+                        </div>
+
+                        {/* Proposed Values Grid */}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 p-3 rounded border border-slate-200">
+                          <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Name</span>
+                            <span className="font-bold text-slate-900 truncate block">{corr.proposed_full_name}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Roll No</span>
+                            <span className="font-mono text-[#0B192C] font-bold block">{corr.proposed_roll_number}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Course</span>
+                            <span className="text-slate-800 font-medium truncate block">{corr.proposed_course}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Grad Year</span>
+                            <span className="text-slate-800 font-bold block">{corr.proposed_graduation_year}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed CGPA</span>
+                            <span className="text-slate-900 font-extrabold block">{corr.proposed_cgpa}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Grade</span>
+                            <span className="text-slate-800 font-semibold block">{corr.proposed_grade || '—'}</span>
+                          </div>
+                        </div>
+
+                        {/* Status Details & Actions */}
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+                          <div className="text-xs text-slate-600">
+                            {corr.verified_at ? (
+                              <span className="text-emerald-800 font-medium flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                Verified on {formatDateTime(corr.verified_at)}
+                              </span>
+                            ) : corr.status === 'REJECTED' ? (
+                              <span className="text-rose-800 font-medium flex items-center gap-1">
+                                <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                                Rejected {corr.rejection_reason ? `: "${corr.rejection_reason}"` : ''}
+                              </span>
+                            ) : (
+                              <span className="text-amber-800 font-medium flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                                Evidence review required before departmental sign-off.
+                              </span>
+                            )}
+                          </div>
+
+                          {isPending && (
+                            <div className="flex items-center gap-2 self-start sm:self-auto">
+                              <button
+                                onClick={() => handleVerifyCorrection(corr.id)}
+                                disabled={actionLoading}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded shadow-xs cursor-pointer disabled:opacity-50 transition-colors"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Verify Academic Record</span>
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setRejectingCorrection(corr);
+                                  setCorrectionRejectionReason('');
+                                }}
+                                disabled={actionLoading}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-300 rounded cursor-pointer disabled:opacity-50 transition-colors"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* 3. VERIFICATION QUEUE & REVIEW HISTORY TABS */}
       {/* ======================================================== */}
       {(activeTab === 'queue' || activeTab === 'history') && (
         <>
@@ -1135,6 +1367,64 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reject Correction Modal */}
+      {rejectingCorrection && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-slate-300 max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="font-serif-academic text-base font-bold text-rose-700 flex items-center gap-2">
+                <XCircle className="w-5 h-5 text-rose-600" />
+                Reject Academic Correction
+              </h3>
+              <button
+                onClick={() => setRejectingCorrection(null)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              State the academic reason for rejecting correction request #{rejectingCorrection.id} for{' '}
+              <span className="font-bold text-slate-900">{rejectingCorrection.student_name || rejectingCorrection.proposed_full_name}</span>.
+            </p>
+
+            <form onSubmit={handleRejectCorrection} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Rejection Reason <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={correctionRejectionReason}
+                  onChange={(e) => setCorrectionRejectionReason(e.target.value)}
+                  placeholder="e.g. Proposed CGPA does not match official semester grade ledger."
+                  className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-rose-600 focus:ring-1 focus:ring-rose-600 outline-none"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setRejectingCorrection(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading || !correctionRejectionReason.trim()}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {actionLoading ? 'Rejecting...' : 'Confirm Rejection'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
