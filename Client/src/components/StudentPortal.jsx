@@ -494,9 +494,9 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
           )}
 
           {/* Responsive Status Filter Bar */}
-          <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
-            {/* Desktop Filter Pills */}
-            <div className="hidden sm:flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+          <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col lg:flex-row gap-3 items-start lg:items-center justify-between">
+            {/* Desktop / Tablet Filter Pills */}
+            <div className="hidden sm:flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
               {[
                 { id: 'ALL', label: 'All Requests' },
                 { id: 'PENDING_VERIFICATION', label: 'Pending Dept' },
@@ -651,8 +651,12 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                           const isRegRejected = req.status === 'REJECTED' && Boolean(req.verified_at);
                           const isRegActive = req.status === 'DEPARTMENT_VERIFIED';
 
-                          const isIssueDone = ['ISSUED', 'REVOKED'].includes(req.status) || Boolean(req.certificate_id || req.issued_certificate_id);
-                          const isIssueActive = req.status === 'APPROVED';
+                          const isIssueDone = ['ISSUED', 'REVOKED'].includes(req.status) || matchingCert?.status === 'ISSUED' || matchingCert?.status === 'REVOKED';
+                          const isIssueActive = req.status === 'APPROVED' && !isIssueDone;
+
+                          const issueTimestamp = (req.issued_at || matchingCert?.issued_at || matchingCert?.blockchain?.confirmedAt)
+                            ? formatDateTime(req.issued_at || matchingCert?.issued_at || matchingCert?.blockchain?.confirmedAt)
+                            : null;
 
                           const steps = [
                             {
@@ -692,11 +696,11 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                               id: 'issuance',
                               title: '4. Blockchain Registration & Issuance',
                               state: isIssueDone ? 'COMPLETED' : isIssueActive ? 'ACTIVE' : 'PENDING',
-                              timestamp: (req.issued_at || matchingCert?.issue_date) ? formatDateTime(req.issued_at || matchingCert?.issue_date) : null,
+                              timestamp: issueTimestamp,
                               description: isIssueDone
                                 ? 'Official degree certificate generated with embedded QR verification code and cryptographic hash registered on the ledger.'
                                 : isIssueActive
-                                ? 'Approved by Registrar. Ready for official diploma PDF generation and blockchain registration.'
+                                ? 'Approved by Registrar. Awaiting official diploma PDF generation and blockchain registration.'
                                 : 'Pending institutional approval clearance.',
                             },
                           ];
@@ -706,8 +710,8 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                               id: 'revocation',
                               title: '5. Certificate Revocation',
                               state: 'REJECTED',
-                              timestamp: (req.revoked_at || matchingCert?.revoked_at || blockchain?.confirmedAt)
-                                ? formatDateTime(req.revoked_at || matchingCert?.revoked_at || blockchain?.confirmedAt)
+                              timestamp: (req.revoked_at || matchingCert?.revoked_at || (matchingCert?.status === 'REVOKED' ? matchingCert?.blockchain?.confirmedAt : null))
+                                ? formatDateTime(req.revoked_at || matchingCert?.revoked_at || (matchingCert?.status === 'REVOKED' ? matchingCert?.blockchain?.confirmedAt : null))
                                 : null,
                               description: `Certificate revoked by Registrar. Reason: "${req.revocation_reason || matchingCert?.revocation_reason || 'Administrative revocation'}". Revocation status recorded on the blockchain ledger.`,
                             });
@@ -1048,7 +1052,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                                 <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
                                   <span className="text-slate-400 text-[10px] font-bold uppercase block">Issue & Ledger Timestamp</span>
                                   <div className="text-[11px] text-slate-700 font-semibold font-mono-crypto">
-                                    {formatDateTime(blockchain.confirmedAt || matchingCert?.issue_date)}
+                                    {formatDateTime(blockchain.confirmedAt || matchingCert?.issued_at)}
                                   </div>
                                 </div>
                               </div>

@@ -408,7 +408,6 @@ export const web3Service = {
 
   /**
    * Read-back certificate record from smart contract (read-only)
-
    * @param {string} certificateId
    * @param {ethers.Provider} [customProvider]
    */
@@ -434,5 +433,170 @@ export const web3Service = {
     } catch (err) {
       throw formatWeb3Error(err);
     }
+  },
+
+  /**
+   * Check if Hardhat local RPC is reachable
+   * @returns {Promise<boolean>}
+   */
+  async checkRpcAvailability() {
+    try {
+      const provider = new ethers.JsonRpcProvider(HARDHAT_NETWORK_PARAMS.rpcUrls[0]);
+      await provider.getBlockNumber();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Verify institutional wallet against connected MetaMask account and network
+   * Returns one of:
+   * 'NOT_CONFIGURED' | 'WALLET_MISMATCH' | 'VERIFIED' | 'VERIFICATION_UNAVAILABLE' | 'NETWORK_MISMATCH'
+   * @param {string} configuredWalletAddress
+   * @returns {Promise<{ status: string, connectedAddress: string|null, chainId: number|null, rpcAvailable: boolean, message: string }>}
+   */
+  async getInstitutionalWalletVerificationStatus(configuredWalletAddress) {
+    if (!configuredWalletAddress || !ethers.isAddress(configuredWalletAddress.trim())) {
+      return {
+        status: 'NOT_CONFIGURED',
+        connectedAddress: null,
+        chainId: null,
+        rpcAvailable: false,
+        message: 'No authorized issuer wallet configured for this institution in registry.',
+      };
+    }
+
+    const expected = ethers.getAddress(configuredWalletAddress.trim());
+
+    if (!this.isMetaMaskAvailable()) {
+      return {
+        status: 'VERIFICATION_UNAVAILABLE',
+        connectedAddress: null,
+        chainId: null,
+        rpcAvailable: false,
+        message: 'MetaMask extension is not detected in browser.',
+      };
+    }
+
+    try {
+      const connectedAccount = await this.getConnectedAccount();
+      if (!connectedAccount) {
+        return {
+          status: 'VERIFICATION_UNAVAILABLE',
+          connectedAddress: null,
+          chainId: null,
+          rpcAvailable: false,
+          message: 'MetaMask wallet is not connected.',
+        };
+      }
+
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const network = await provider.getNetwork();
+      const chainId = Number(network.chainId);
+
+      if (chainId !== HARDHAT_CHAIN_ID) {
+        return {
+          status: 'NETWORK_MISMATCH',
+          connectedAddress: connectedAccount,
+          chainId,
+          rpcAvailable: false,
+          message: `Connected to Chain ID ${chainId}. Expected Hardhat Local Node (${HARDHAT_CHAIN_ID}).`,
+        };
+      }
+
+      if (connectedAccount.toLowerCase() !== expected.toLowerCase()) {
+        return {
+          status: 'WALLET_MISMATCH',
+          connectedAddress: connectedAccount,
+          chainId,
+          rpcAvailable: true,
+          message: `Connected MetaMask account (${connectedAccount.slice(0, 6)}...${connectedAccount.slice(-4)}) does not match registered institutional wallet (${expected.slice(0, 6)}...${expected.slice(-4)}).`,
+        };
+      }
+
+      // Check if node/RPC is reachable
+      const rpcOk = await this.checkRpcAvailability().catch(() => false);
+      if (!rpcOk) {
+        return {
+          status: 'VERIFICATION_UNAVAILABLE',
+          connectedAddress: connectedAccount,
+          chainId,
+          rpcAvailable: false,
+          contractAvailable: false,
+          message: 'Hardhat local blockchain node is unreachable.',
+        };
+      }
+
+      // Check if CertiChain contract is reachable
+      let contractOk = false;
+      try {
+        const code = await provider.getCode(CONTRACT_ADDRESS);
+        if (code && code !== '0x') {
+          contractOk = true;
+        }
+      } catch {
+        contractOk = false;
+      }
+
+      if (!contractOk) {
+        return {
+          status: 'VERIFICATION_UNAVAILABLE',
+          connectedAddress: connectedAccount,
+          chainId,
+          rpcAvailable: true,
+          contractAvailable: false,
+          message: 'CertiChain smart contract is not reachable at configured contract address.',
+        };
+      }
+
+      return {
+        status: 'VERIFIED',
+        connectedAddress: connectedAccount,
+        chainId,
+        rpcAvailable: true,
+        contractAvailable: true,
+        message: 'Connected MetaMask account matches registered institutional issuer wallet on Hardhat network.',
+      };
+    } catch (err) {
+      return {
+        status: 'VERIFICATION_UNAVAILABLE',
+        connectedAddress: null,
+        chainId: null,
+        rpcAvailable: false,
+        contractAvailable: false,
+        message: err.message || 'Verification unavailable.',
+      };
+    }
+  },
+
+  /**
+   * Listen for MetaMask account changes
+   * @param {(accounts: string[]) => void} callback
+   * @returns {() => void} unsubscribe function
+   */
+  onAccountsChanged(callback) {
+    if (typeof window !== 'undefined' && window.ethereum?.on) {
+      window.ethereum.on('accountsChanged', callback);
+      return () => {
+        window.ethereum?.removeListener?.('accountsChanged', callback);
+      };
+    }
+    return () => {};
+  },
+
+  /**
+   * Listen for MetaMask chain/network changes
+   * @param {(chainIdHex: string) => void} callback
+   * @returns {() => void} unsubscribe function
+   */
+  onChainChanged(callback) {
+    if (typeof window !== 'undefined' && window.ethereum?.on) {
+      window.ethereum.on('chainChanged', callback);
+      return () => {
+        window.ethereum?.removeListener?.('chainChanged', callback);
+      };
+    }
+    return () => {};
   },
 };

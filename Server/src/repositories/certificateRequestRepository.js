@@ -10,7 +10,10 @@ const certificateRequestRepository = {
              d.name AS department_name, d.code AS department_code,
              i.name AS institution_name,
              c.certificate_id AS issued_certificate_id,
-             c.status AS certificate_status
+             c.status AS certificate_status,
+             c.issued_at,
+             c.revoked_at,
+             c.revocation_reason
       FROM certificate_requests cr
       JOIN student_profiles sp ON cr.student_id = sp.id
       JOIN users u ON sp.user_id = u.id
@@ -28,7 +31,10 @@ const certificateRequestRepository = {
       SELECT cr.*, 
              d.name AS department_name,
              c.certificate_id AS issued_certificate_id,
-             c.status AS certificate_status
+             c.status AS certificate_status,
+             c.issued_at,
+             c.revoked_at,
+             c.revocation_reason
       FROM certificate_requests cr
       JOIN departments d ON cr.department_id = d.id
       LEFT JOIN certificates c ON cr.certificate_id = c.id

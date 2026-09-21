@@ -1055,9 +1055,9 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
           </div>
 
           {/* Filter Tabs & Search */}
-          <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
-            {/* Desktop Filter Pills */}
-            <div className="hidden md:flex items-center gap-1.5 w-auto overflow-x-auto pb-1 md:pb-0">
+          <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col xl:flex-row gap-3 items-start xl:items-center justify-between">
+            {/* Desktop / Tablet Filter Pills with Responsive Wrapping */}
+            <div className="hidden md:flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
               {[
                 { id: 'ALL', label: 'All Candidates' },
                 { id: 'DEPARTMENT_VERIFIED', label: `Awaiting Approval (${awaitingApprovalCount})` },
@@ -1102,7 +1102,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               </select>
             </div>
 
-            <div className="relative w-full md:w-72">
+            <div className="relative w-full xl:w-72 shrink-0">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"

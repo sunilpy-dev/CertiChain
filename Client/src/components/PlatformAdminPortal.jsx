@@ -75,6 +75,74 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
   });
   const [actionLoading, setActionLoading] = useState(false);
   const [walletConnecting, setWalletConnecting] = useState(false);
+  const [liveWalletVerification, setLiveWalletVerification] = useState({
+    status: 'UNCHECKED', // 'UNCHECKED' | 'NOT_CONFIGURED' | 'VERIFIED' | 'WALLET_MISMATCH' | 'NETWORK_MISMATCH' | 'VERIFICATION_UNAVAILABLE'
+    connectedAddress: null,
+    chainId: null,
+    rpcAvailable: false,
+    message: '',
+  });
+
+  const checkLiveWallet = async (walletAddress) => {
+    if (!walletAddress || !ethers.isAddress(walletAddress.trim())) {
+      setLiveWalletVerification({
+        status: 'NOT_CONFIGURED',
+        connectedAddress: null,
+        chainId: null,
+        rpcAvailable: false,
+        message: 'No valid EVM address configured.',
+      });
+      return;
+    }
+
+    try {
+      const res = await web3Service.getInstitutionalWalletVerificationStatus(walletAddress.trim());
+      setLiveWalletVerification(res);
+    } catch (err) {
+      setLiveWalletVerification({
+        status: 'VERIFICATION_UNAVAILABLE',
+        connectedAddress: null,
+        chainId: null,
+        rpcAvailable: false,
+        message: err.message || 'Verification unavailable.',
+      });
+    }
+  };
+
+  // Re-check live wallet verification when modal is open or wallet address changes
+  useEffect(() => {
+    if (showInstitutionModal && institutionForm.wallet_address) {
+      checkLiveWallet(institutionForm.wallet_address);
+    } else if (showInstitutionModal && !institutionForm.wallet_address) {
+      setLiveWalletVerification({
+        status: 'NOT_CONFIGURED',
+        connectedAddress: null,
+        chainId: null,
+        rpcAvailable: false,
+        message: 'No wallet address configured.',
+      });
+    }
+  }, [showInstitutionModal, institutionForm.wallet_address]);
+
+  // Listen to MetaMask account/chain changes
+  useEffect(() => {
+    const unsubAccounts = web3Service.onAccountsChanged(() => {
+      if (showInstitutionModal && institutionForm.wallet_address) {
+        checkLiveWallet(institutionForm.wallet_address);
+      }
+    });
+
+    const unsubChain = web3Service.onChainChanged(() => {
+      if (showInstitutionModal && institutionForm.wallet_address) {
+        checkLiveWallet(institutionForm.wallet_address);
+      }
+    });
+
+    return () => {
+      unsubAccounts();
+      unsubChain();
+    };
+  }, [showInstitutionModal, institutionForm.wallet_address]);
 
   useEffect(() => {
     setActiveTab(currentTab);
@@ -147,10 +215,32 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       const { address } = await web3Service.connectWallet();
       const checksummed = ethers.getAddress(address);
       setInstitutionForm((prev) => ({ ...prev, wallet_address: checksummed }));
-      setFeedback({
-        type: 'success',
-        message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected and verified!`,
-      });
+
+      // Immediately run authoritative verification against the newly connected wallet
+      const verifResult = await web3Service.getInstitutionalWalletVerificationStatus(checksummed);
+      setLiveWalletVerification(verifResult);
+
+      if (verifResult.status === 'VERIFIED') {
+        setFeedback({
+          type: 'success',
+          message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected and verified on Hardhat blockchain!`,
+        });
+      } else if (verifResult.status === 'VERIFICATION_UNAVAILABLE') {
+        setFeedback({
+          type: 'warning',
+          message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected in MetaMask, but live blockchain verification is unavailable (Hardhat node unreachable).`,
+        });
+      } else if (verifResult.status === 'NETWORK_MISMATCH') {
+        setFeedback({
+          type: 'warning',
+          message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected, but MetaMask is on Chain ID ${verifResult.chainId} (Expected Hardhat 31337).`,
+        });
+      } else if (verifResult.status === 'WALLET_MISMATCH') {
+        setFeedback({
+          type: 'error',
+          message: `Connected wallet ${verifResult.connectedAddress?.slice(0, 6)}... does not match target address.`,
+        });
+      }
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -636,8 +726,8 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                           <td className="p-4 font-mono-crypto font-bold text-[#0B192C]">{inst.code}</td>
                           <td className="p-4">
                             {inst.wallet_address ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono-crypto font-bold bg-emerald-50 text-emerald-800 border border-emerald-200" title={inst.wallet_address}>
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono-crypto font-semibold bg-slate-100 text-slate-800 border border-slate-300" title={`Configured Issuer Wallet: ${inst.wallet_address}`}>
+                                <Wallet className="w-3 h-3 text-slate-600 shrink-0" />
                                 <span>{inst.wallet_address.slice(0, 6)}...{inst.wallet_address.slice(-4)}</span>
                               </span>
                             ) : (
@@ -691,8 +781,8 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                         <div className="flex items-center justify-between">
                           <span className="text-slate-400 text-[10px] font-bold uppercase">Issuer Wallet:</span>
                           {inst.wallet_address ? (
-                            <span className="font-mono-crypto text-[11px] font-bold text-emerald-800">
-                              ✓ {inst.wallet_address.slice(0, 6)}...{inst.wallet_address.slice(-4)}
+                            <span className="font-mono-crypto text-[11px] font-semibold text-slate-700">
+                              {inst.wallet_address.slice(0, 6)}...{inst.wallet_address.slice(-4)}
                             </span>
                           ) : (
                             <span className="text-[11px] font-semibold text-amber-700">Not configured</span>
@@ -860,8 +950,8 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       {/* ======================================================== */}
       {activeTab === 'users' && (
         <div className="space-y-4">
-          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col lg:flex-row gap-3 items-center justify-between">
-            <div className="flex items-center gap-1.5 w-full lg:w-auto overflow-x-auto pb-1 lg:pb-0">
+          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-xs flex flex-col xl:flex-row gap-3 items-start xl:items-center justify-between">
+            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
               {[
                 { id: 'ALL', label: 'All Users' },
                 { id: 'PLATFORM_ADMIN', label: 'Platform Admins' },
@@ -883,7 +973,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
               ))}
             </div>
 
-            <div className="flex items-center gap-2.5 w-full lg:w-auto">
+            <div className="flex items-center gap-2.5 w-full xl:w-auto shrink-0">
               <div className="relative w-full sm:w-72">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -1180,21 +1270,48 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-purple-700 outline-none font-mono-crypto"
                 />
 
-                <div className="flex items-center justify-between text-[11px] pt-1">
-                  <span className="text-slate-500 font-semibold">Wallet Status:</span>
-                  {institutionForm.wallet_address && ethers.isAddress(institutionForm.wallet_address.trim()) ? (
-                    <span className="font-mono-crypto font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>✓ Wallet Verified ({institutionForm.wallet_address.slice(0, 6)}...{institutionForm.wallet_address.slice(-4)})</span>
-                    </span>
-                  ) : institutionForm.wallet_address ? (
-                    <span className="text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                      ✕ Invalid EVM Address Format
-                    </span>
-                  ) : (
-                    <span className="text-amber-800 font-semibold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                      Not configured
-                    </span>
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-500 font-semibold">Registry Configuration:</span>
+                    {institutionForm.wallet_address && ethers.isAddress(institutionForm.wallet_address.trim()) ? (
+                      <span className="font-mono-crypto font-semibold text-slate-800 bg-slate-100 px-2 py-0.5 rounded border border-slate-300">
+                        Configured: {institutionForm.wallet_address.slice(0, 6)}...{institutionForm.wallet_address.slice(-4)}
+                      </span>
+                    ) : institutionForm.wallet_address ? (
+                      <span className="text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        ✕ Invalid EVM Address Format
+                      </span>
+                    ) : (
+                      <span className="text-amber-800 font-semibold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                        Not configured
+                      </span>
+                    )}
+                  </div>
+
+                  {institutionForm.wallet_address && ethers.isAddress(institutionForm.wallet_address.trim()) && (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500 font-semibold">Live Blockchain Verification:</span>
+                      {liveWalletVerification.status === 'VERIFIED' ? (
+                        <span className="font-mono-crypto font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          <span>✓ Live Verified (MetaMask connected on Hardhat)</span>
+                        </span>
+                      ) : liveWalletVerification.status === 'WALLET_MISMATCH' ? (
+                        <span className="font-mono-crypto font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 flex items-center gap-1" title={liveWalletVerification.message}>
+                          <AlertTriangle className="w-3 h-3 text-rose-600" />
+                          <span>✕ Wallet Mismatch (Connected: {liveWalletVerification.connectedAddress?.slice(0, 6)}...{liveWalletVerification.connectedAddress?.slice(-4)})</span>
+                        </span>
+                      ) : liveWalletVerification.status === 'NETWORK_MISMATCH' ? (
+                        <span className="font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 flex items-center gap-1" title={liveWalletVerification.message}>
+                          <AlertTriangle className="w-3 h-3 text-amber-600" />
+                          <span>Wrong Network (Chain ID {liveWalletVerification.chainId} ≠ 31337)</span>
+                        </span>
+                      ) : (
+                        <span className="font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 flex items-center gap-1" title={liveWalletVerification.message}>
+                          <span>Live verification inactive (Node unreachable or wallet disconnected)</span>
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

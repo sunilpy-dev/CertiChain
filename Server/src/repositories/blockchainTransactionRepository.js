@@ -28,13 +28,14 @@ const blockchainTransactionRepository = {
     return rows[0] || null;
   },
 
-  async create({ certificate_id, tx_type, transaction_hash, wallet_address, block_number, confirmations = 0, status = 'PENDING', error_message }, client = db) {
+  async create({ certificate_id, tx_type, transaction_hash, wallet_address, block_number, confirmations = 0, status = 'PENDING', error_message, confirmed_at }, client = db) {
+    const finalConfirmedAt = confirmed_at !== undefined ? confirmed_at : (status === 'CONFIRMED' ? new Date() : null);
     const query = `
       INSERT INTO blockchain_transactions (
         certificate_id, tx_type, transaction_hash, wallet_address,
-        block_number, confirmations, status, error_message
+        block_number, confirmations, status, error_message, confirmed_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING *;
     `;
     const { rows } = await client.query(query, [
@@ -45,7 +46,8 @@ const blockchainTransactionRepository = {
       block_number || null,
       confirmations,
       status,
-      error_message || null
+      error_message || null,
+      finalConfirmedAt
     ]);
     return rows[0];
   },

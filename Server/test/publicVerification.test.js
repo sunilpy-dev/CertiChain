@@ -302,4 +302,43 @@ test('Public Certificate Verification Suite (Phase 8)', async (t) => {
     assert.strictEqual(data.blockchain.status, 'BLOCKCHAIN_UNAVAILABLE');
     assert.strictEqual(data.blockchain.onChainHash, null);
   });
+
+  await t.test('9. onChainIssuedAt and onChainRevokedAt are null when Solidity timestamp is 0', async () => {
+    blockchainService.getOnChainCertificate = async () => ({
+      id: approvedOnlyCertId,
+      certificateHash: `0x${validHash}`,
+      issuerWallet: KNOWN_ISSUER_WALLET,
+      issuedAt: 0,
+      revokedAt: 0,
+      status: 0, // NOT_FOUND
+      statusName: 'NOT_FOUND',
+    });
+
+    const res = await fetch(`${baseUrl}/api/certificates/public/verify/${approvedOnlyCertId}`);
+    assert.strictEqual(res.status, 200);
+    const data = await res.json();
+
+    assert.strictEqual(data.blockchain.onChainIssuedAt, null);
+    assert.strictEqual(data.blockchain.onChainRevokedAt, null);
+  });
+
+  await t.test('10. onChainIssuedAt returns accurate ISO date when Solidity timestamp > 0', async () => {
+    const testEpoch = 1775000000;
+    blockchainService.getOnChainCertificate = async () => ({
+      id: issuedCertId,
+      certificateHash: `0x${validHash}`,
+      issuerWallet: KNOWN_ISSUER_WALLET,
+      issuedAt: testEpoch,
+      revokedAt: 0,
+      status: 1, // ISSUED
+      statusName: 'ISSUED',
+    });
+
+    const res = await fetch(`${baseUrl}/api/certificates/public/verify/${issuedCertId}`);
+    assert.strictEqual(res.status, 200);
+    const data = await res.json();
+
+    assert.strictEqual(data.blockchain.onChainIssuedAt, new Date(testEpoch * 1000).toISOString());
+    assert.strictEqual(data.blockchain.onChainRevokedAt, null);
+  });
 });

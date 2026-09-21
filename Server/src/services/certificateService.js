@@ -388,8 +388,8 @@ const certificateService = {
         issuerRole: issuerAuth.role,
         onChainHash: (onChainRecord && onChainRecord.certificateHash && onChainRecord.status !== 0) ? onChainRecord.certificateHash : null,
         isHashMatch: hashComparison.matches,
-        onChainIssuedAt: onChainRecord?.issuedAt ? new Date(onChainRecord.issuedAt * 1000).toISOString() : null,
-        onChainRevokedAt: onChainRecord?.revokedAt ? new Date(onChainRecord.revokedAt * 1000).toISOString() : null,
+        onChainIssuedAt: (onChainRecord?.issuedAt && Number(onChainRecord.issuedAt) > 0) ? new Date(Number(onChainRecord.issuedAt) * 1000).toISOString() : null,
+        onChainRevokedAt: (onChainRecord?.revokedAt && Number(onChainRecord.revokedAt) > 0) ? new Date(Number(onChainRecord.revokedAt) * 1000).toISOString() : null,
         confirmedAt: confirmedTx?.confirmed_at || confirmedTx?.created_at || null,
         error: rpcError?.code || null,
       },
@@ -1134,8 +1134,8 @@ const certificateService = {
         issuerRole: issuerAuth.role,
         onChainHash: (onChainRecord && onChainRecord.certificateHash && onChainRecord.status !== 0) ? onChainRecord.certificateHash : null,
         isHashMatch: hashComparison.matches,
-        issuedAt: onChainRecord?.issuedAt ? new Date(onChainRecord.issuedAt * 1000).toISOString() : null,
-        revokedAt: onChainRecord?.revokedAt ? new Date(onChainRecord.revokedAt * 1000).toISOString() : null,
+        issuedAt: (onChainRecord?.issuedAt && Number(onChainRecord.issuedAt) > 0) ? new Date(Number(onChainRecord.issuedAt) * 1000).toISOString() : null,
+        revokedAt: (onChainRecord?.revokedAt && Number(onChainRecord.revokedAt) > 0) ? new Date(Number(onChainRecord.revokedAt) * 1000).toISOString() : null,
         confirmedAt: confirmedTx?.confirmed_at || confirmedTx?.created_at || null,
         error: rpcError?.code || null,
       },
@@ -1312,11 +1312,14 @@ const certificateService = {
 
       // Update certificate status to ISSUED
       console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 2: updating certificates status to ISSUED`);
+      const issuanceDate = (verification.onChainRecord?.issuedAt && Number(verification.onChainRecord.issuedAt) > 0)
+        ? new Date(Number(verification.onChainRecord.issuedAt) * 1000)
+        : (certificate.issued_at || new Date());
       const updatedCertificate = await certificateRepository.updateStatus(
         certificate.certificate_id,
         {
           status: 'ISSUED',
-          issued_at: certificate.issued_at || new Date(),
+          issued_at: issuanceDate,
         },
         client
       );
@@ -1552,8 +1555,8 @@ const certificateService = {
 
       // Update certificate status to REVOKED, store revocation_reason and revoked_at
       console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 2: updating certificates status to REVOKED`);
-      const revocationDate = verification.onChainRecord.revokedAt
-        ? new Date(verification.onChainRecord.revokedAt * 1000)
+      const revocationDate = (verification.onChainRecord?.revokedAt && Number(verification.onChainRecord.revokedAt) > 0)
+        ? new Date(Number(verification.onChainRecord.revokedAt) * 1000)
         : new Date();
 
       const updatedCertificate = await certificateRepository.updateStatus(

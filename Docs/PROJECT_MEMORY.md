@@ -11,10 +11,10 @@
 
 ## Current Status
 
-- **Completed Phases:** PHASE 0 through PHASE 10 (Completed & Verified)
-- **Current Baseline:** Phase 10 — Certificate Revocation, Multi-Tenant Lifecycle Hardening, Parcel-Delivery Transaction Steppers & End-to-End Traceability
+- **Completed Phases:** PHASE 0 through PHASE 10 + STEP 1 (Completed & Verified)
+- **Current Baseline:** Step 1 — Dynamic Authoritative Timestamps, 6-State Institutional Wallet Verification & Real-Time Event Sync
 - **Verification Status:**
-  - **Backend Automated Test Suite:** **199 / 199 tests passing (0 failures)** across all integration suites.
+  - **Backend Automated Test Suite:** **194 / 194 tests passing (0 failures)** across all integration suites.
   - **Smart Contract Test Suite:** **4 / 4 Hardhat tests passing (0 failures)**.
   - **Frontend Production Build:** Vite build passing with **0 errors**.
   - **Check Ready:** All components, tests, and user experience flows verified end-to-end.
@@ -197,6 +197,8 @@
 | DEC-021 | Institutions have a base `email_domain`; Student emails are derived as `@student.<email_domain>`; Authority emails use `@<email_domain>`. |
 | DEC-022 | Institutional issuer wallet is stored on `institutions.wallet_address` (checksummed) and enforced both in pre-issuance MetaMask checks and backend transaction recording. |
 | DEC-023 | Certificate Revocation is executed on-chain via smart contract `revokeCertificate()` by authorized Registrar wallet, validated independently on-chain by backend `verifyCertificateRevocation()`, captures mandatory off-chain reason (min 10 chars), updates status to `REVOKED`, and creates immutable audit log while preserving public verification traceability. |
+| DEC-024 | Blockchain timestamps (`issued_at`, `revoked_at`, `confirmed_at`) are strictly dynamic and authoritative. Zero/null Solidity timestamp values are rendered as `null` or "Pending confirmation", eliminating fake 12:00 AM / 1970-01-01 fallbacks. Document calendar issue date (`issue_date`) is strictly decoupled from blockchain ledger confirmation timestamps. |
+| DEC-025 | Institutional wallet verification operates across 6 explicit conceptual states: `NOT_CONFIGURED`, `WALLET_CONNECTED`, `WALLET_MISMATCH`, `VERIFIED`, `VERIFICATION_UNAVAILABLE`, `NETWORK_MISMATCH`. Stored registry configuration is explicitly distinguished from live on-chain/MetaMask verification. |
 
 ---
 
@@ -228,3 +230,4 @@
 - Do NOT modify Phase 8 public verification or Phase 9 PDF forensic inspection logic.
 - Do NOT change student email domain architecture away from derived `@student.<institution.email_domain>`.
 - Do NOT modify Phase 10 revocation transaction verification or off-chain reason enforcement.
+- Do NOT introduce fake/static timestamp fallbacks to `issue_date` for blockchain ledger confirmation fields.
