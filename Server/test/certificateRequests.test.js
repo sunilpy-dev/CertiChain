@@ -364,4 +364,161 @@ test('Certificate Request Workflow Test Suite', async (t) => {
     assert.ok(actions.includes('CERTIFICATE_REQUEST_VERIFIED'));
     assert.ok(actions.includes('CERTIFICATE_REQUEST_APPROVED'));
   });
+
+  await t.test('8. Re-Issuance Eligibility & Issued Certificate Protection', async (st) => {
+    const uniqueSuffix = Date.now().toString().slice(-6);
+    const reissuedStudentId = crypto.randomUUID();
+    const reissuedProfileId = crypto.randomUUID();
+    const reissuedRoll = `2022-REISSUE-${uniqueSuffix}`;
+
+    await db.query(`
+      INSERT INTO users (id, institution_id, department_id, role, full_name, email, password_hash, is_active)
+      VALUES ($1, 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Reissue Test Student', $2, '$2b$10$bHbkmHdz/ojWgPpk9/vUk.E5y8n.uqajGq0rNIJQFxuaz/GvfQuNu', true)
+    `, [reissuedStudentId, `reissue.${uniqueSuffix}@student.nit.local`]);
+
+    await db.query(`
+      INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
+      VALUES ($1, $2, 'a0000000-0000-0000-0000-000000000001', $3, 'Bachelor of Engineering in Computer Engineering', 'd0000000-0000-0000-0000-000000000001', 2022, 2026, 8.75, 'Distinction')
+    `, [reissuedProfileId, reissuedStudentId, reissuedRoll]);
+
+    const reissueStudentToken = jwt.sign(
+      { id: reissuedStudentId, email: `reissue.${uniqueSuffix}@student.nit.local`, role: 'STUDENT', institutionId: 'a0000000-0000-0000-0000-000000000001', departmentId: 'd0000000-0000-0000-0000-000000000001' },
+      config.jwt.secret,
+      { expiresIn: '1h' }
+    );
+
+    // Initial Certificate Request (Never Issued -> 201)
+    await st.test('Student with no prior certificate can request certificate (201)', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reissueStudentToken}`,
+        },
+        body: JSON.stringify({
+          certificate_type: 'BE_DEGREE',
+          request_reason: 'Initial degree request',
+        }),
+      });
+      assert.strictEqual(res.status, 201);
+      const data = await res.json();
+      assert.ok(data.request);
+
+      // Verify and Approve and mark ISSUED
+      await db.query(`
+        UPDATE certificate_requests
+        SET status = 'ISSUED', verified_at = NOW(), approved_at = NOW(), updated_at = NOW()
+        WHERE id = $1
+      `, [data.request.id]);
+
+      // Insert certificate row as ISSUED
+      const certId = `CERT-2026-${uniqueSuffix.padStart(6, '0')}`;
+      await db.query(`
+        INSERT INTO certificates (
+          certificate_id, request_id, institution_id, student_id,
+          certificate_type, student_name_snapshot, roll_number_snapshot,
+          course_snapshot, department_snapshot, graduation_year_snapshot,
+          cgpa_snapshot, grade_snapshot, issuing_authority, issue_date,
+          status, mime_type, file_size_bytes, certificate_hash, issued_at, created_at, updated_at
+        ) VALUES (
+          $1, $2, 'a0000000-0000-0000-0000-000000000001', $3,
+          'BE_DEGREE', 'Reissue Test Student', $4,
+          'Bachelor of Engineering in Computer Engineering', 'Computer Engineering', 2026,
+          8.75, 'Distinction', 'Office of the Registrar', NOW(),
+          'ISSUED', 'application/pdf', 15000, 'mockhash123', NOW(), NOW(), NOW()
+        )
+      `, [certId, data.request.id, reissuedProfileId, reissuedRoll]);
+    });
+
+    await st.test('Student with ISSUED certificate and no newer approved correction cannot request certificate (409 CERTIFICATE_ALREADY_ISSUED)', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reissueStudentToken}`,
+        },
+        body: JSON.stringify({
+          certificate_type: 'BE_DEGREE',
+          request_reason: 'Duplicate request attempt',
+        }),
+      });
+      assert.strictEqual(res.status, 409);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'CERTIFICATE_ALREADY_ISSUED');
+    });
+
+    await st.test('Student with ISSUED certificate becomes eligible after an academic correction is APPROVED (201)', async () => {
+      // Simulate an APPROVED academic correction created after the certificate issuance
+      const corrId = crypto.randomUUID();
+      await db.query(`
+        INSERT INTO academic_corrections (
+          id, student_id, user_id, institution_id, department_id, proposed_full_name,
+          correction_reason, status, verified_by, verified_at, approved_by, approved_at, created_at, updated_at
+        ) VALUES (
+          $1, $2, $3, 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'Reissue Test Student PhD',
+          'Academic record corrected', 'APPROVED',
+          'f0000000-0000-0000-0000-000000000003', NOW(),
+          'f0000000-0000-0000-0000-000000000002', NOW() + INTERVAL '1 second', NOW(), NOW() + INTERVAL '1 second'
+        )
+      `, [corrId, reissuedProfileId, reissuedStudentId]);
+
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reissueStudentToken}`,
+        },
+        body: JSON.stringify({
+          certificate_type: 'BE_DEGREE',
+          request_reason: 'Requesting updated certificate with approved corrections',
+        }),
+      });
+
+      assert.strictEqual(res.status, 201);
+      const data = await res.json();
+      assert.ok(data.request);
+      assert.strictEqual(data.request.status, 'PENDING_VERIFICATION');
+
+      // Now simulate this new request being ISSUED
+      await db.query(`
+        UPDATE certificate_requests
+        SET status = 'ISSUED', verified_at = NOW(), approved_at = NOW(), updated_at = NOW() + INTERVAL '2 seconds'
+        WHERE id = $1
+      `, [data.request.id]);
+
+      const replacementCertId = `CERT-2026-${(parseInt(uniqueSuffix) + 1).toString().padStart(6, '0')}`;
+      await db.query(`
+        INSERT INTO certificates (
+          certificate_id, request_id, institution_id, student_id,
+          certificate_type, student_name_snapshot, roll_number_snapshot,
+          course_snapshot, department_snapshot, graduation_year_snapshot,
+          cgpa_snapshot, grade_snapshot, issuing_authority, issue_date,
+          status, mime_type, file_size_bytes, certificate_hash, issued_at, created_at, updated_at
+        ) VALUES (
+          $1, $2, 'a0000000-0000-0000-0000-000000000001', $3,
+          'BE_DEGREE', 'Reissue Test Student PhD', $4,
+          'Bachelor of Engineering in Computer Engineering', 'Computer Engineering', 2026,
+          8.75, 'Distinction', 'Office of the Registrar', NOW(),
+          'ISSUED', 'application/pdf', 15000, 'mockhash456', NOW() + INTERVAL '2 seconds', NOW() + INTERVAL '2 seconds', NOW() + INTERVAL '2 seconds'
+        )
+      `, [replacementCertId, data.request.id, reissuedProfileId, reissuedRoll]);
+    });
+
+    await st.test('Subsequent request after replacement certificate issuance is blocked again (409 CERTIFICATE_ALREADY_ISSUED)', async () => {
+      const res = await fetch(`${baseUrl}/api/certificate-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reissueStudentToken}`,
+        },
+        body: JSON.stringify({
+          certificate_type: 'BE_DEGREE',
+          request_reason: 'Another duplicate attempt',
+        }),
+      });
+      assert.strictEqual(res.status, 409);
+      const data = await res.json();
+      assert.strictEqual(data.error.code, 'CERTIFICATE_ALREADY_ISSUED');
+    });
+  });
 });

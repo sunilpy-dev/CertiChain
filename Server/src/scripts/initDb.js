@@ -284,7 +284,7 @@ VALUES
     ('f0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', NULL, 'INSTITUTION_ADMIN', 'Dr. Rajesh Registrar', 'registrar@nit.local', '$2b$10$vzaz9bOwRbBHczlwyyWbUuy8UAuxit/GaVkWzsZAI5Eyj6XfXbw6K', true),
     ('f0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'DEPARTMENT_OFFICER', 'Prof. Sunita Sharma', 'officer.cse@nit.local', '$2b$10$vzaz9bOwRbBHczlwyyWbUuy8UAuxit/GaVkWzsZAI5Eyj6XfXbw6K', true),
     ('f0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'STUDENT', 'Aarav Kumar', 'aarav.kumar@student.nit.local', '$2b$10$vzaz9bOwRbBHczlwyyWbUuy8UAuxit/GaVkWzsZAI5Eyj6XfXbw6K', true)
-ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash;
+ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name, password_hash = EXCLUDED.password_hash;
 
 INSERT INTO student_profiles (id, user_id, institution_id, roll_number, course, department_id, admission_year, graduation_year, cgpa, grade)
 VALUES (
@@ -298,7 +298,7 @@ VALUES (
     2026,
     8.65,
     'Distinction'
-) ON CONFLICT (institution_id, roll_number) DO NOTHING;
+) ON CONFLICT (institution_id, roll_number) DO UPDATE SET user_id = EXCLUDED.user_id, course = EXCLUDED.course, department_id = EXCLUDED.department_id, cgpa = EXCLUDED.cgpa, grade = EXCLUDED.grade;
 `;
 
 async function initDb() {

@@ -834,12 +834,18 @@ const certificateService = {
 
     // Issuing Authority
     let extractedAuthority = null;
-    const authIdx = lines.findIndex((l) => /Date\s+of\s+Issue:/i.test(l));
-    if (authIdx !== -1 && lines[authIdx - 1]) {
-      extractedAuthority = lines[authIdx - 1].replace(/\s+/g, ' ').trim();
+    const authMatch =
+      fullText.match(/Office\s+of\s+the\s+Registrar/i) ||
+      fullText.match(/Controller\s+of\s+Examinations/i) ||
+      fullText.match(/(?:[A-Za-z'-]+\s+)?Registrar/i) ||
+      fullText.match(/Dean(?:\s+of\s+[A-Za-z\s]+)?/i);
+    if (authMatch) {
+      extractedAuthority = authMatch[0].replace(/\s+/g, ' ').trim();
     } else {
-      const authMatch = fullText.match(/(Office\s+of\s+the\s+Registrar|[A-Za-z\s]+Registrar|[A-Za-z\s]+Dean|[A-Za-z\s]+Controller\s+of\s+Examinations)/i);
-      if (authMatch) extractedAuthority = authMatch[1].replace(/\s+/g, ' ').trim();
+      const authIdx = lines.findIndex((l) => /Date\s+of\s+Issue:/i.test(l));
+      if (authIdx !== -1 && lines[authIdx - 1]) {
+        extractedAuthority = lines[authIdx - 1].replace(/\s+/g, ' ').trim();
+      }
     }
 
     const extractedFields = {

@@ -2,6 +2,7 @@ const {
   certificateRequestRepository,
   studentProfileRepository,
   academicCorrectionRepository,
+  certificateRepository,
   auditLogRepository,
 } = require('../repositories');
 
@@ -25,10 +26,10 @@ const certificateRequestService = {
       throw error;
     }
 
-    // 1. Enforce single active request constraint: block if request is in active lifecycle
+    // 1. Enforce single active request constraint: block if request is in active (in-flight) lifecycle
     const existingRequests = await certificateRequestRepository.findByStudentId(studentProfile.id);
     const activeRequest = existingRequests.find((r) =>
-      ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED', 'PENDING_APPROVAL', 'APPROVED', 'ISSUING', 'ISSUED'].includes(r.status)
+      ['PENDING_VERIFICATION', 'DEPARTMENT_VERIFIED', 'PENDING_APPROVAL', 'APPROVED', 'ISSUING'].includes(r.status)
     );
 
     if (activeRequest) {
@@ -60,11 +61,24 @@ const certificateRequestService = {
       throw error;
     }
 
-    // 3. If student has a REVOKED certificate, require an APPROVED academic correction after revocation
+    // 3. Check existing certificates for revocation or already-issued status
+    const existingCerts = await certificateRepository.findByStudentId(studentProfile.id);
     const revokedRequests = existingRequests.filter((r) => r.status === 'REVOKED');
-    if (revokedRequests.length > 0) {
-      const latestRevokedRequest = revokedRequests[0]; // sorted DESC by created_at
-      const revocationTime = new Date(latestRevokedRequest.updated_at || latestRevokedRequest.created_at).getTime();
+    const latestCert = existingCerts.length > 0 ? existingCerts[0] : null;
+    const latestRevokedRequest = revokedRequests.length > 0 ? revokedRequests[0] : null;
+
+    // Determine if the latest state is REVOKED
+    const isRevoked = latestCert?.status === 'REVOKED' || (
+      latestRevokedRequest && (
+        !latestCert ||
+        new Date(latestRevokedRequest.updated_at || latestRevokedRequest.created_at).getTime() >= new Date(latestCert.issued_at || latestCert.created_at).getTime()
+      )
+    );
+
+    if (isRevoked) {
+      const revocationTime = new Date(
+        latestCert?.revoked_at || latestRevokedRequest?.updated_at || latestRevokedRequest?.created_at
+      ).getTime();
 
       const approvedCorrection = existingCorrections.find(
         (c) => c.status === 'APPROVED' && new Date(c.approved_at || c.updated_at).getTime() >= revocationTime
@@ -77,6 +91,32 @@ const certificateRequestService = {
         error.status = 403;
         error.code = 'REVOKED_CERTIFICATE_CORRECTION_REQUIRED';
         throw error;
+      }
+    } else {
+      // If not revoked, check if an ISSUED certificate exists
+      const issuedCerts = existingCerts.filter((c) => c.status === 'ISSUED');
+      const latestIssuedCert = issuedCerts.length > 0 ? issuedCerts[0] : null;
+      const issuedRequests = existingRequests.filter((r) => r.status === 'ISSUED');
+
+      if (latestIssuedCert || issuedRequests.length > 0) {
+        const issuanceTime = new Date(
+          latestIssuedCert
+            ? (latestIssuedCert.issued_at || latestIssuedCert.created_at)
+            : (issuedRequests[0].updated_at || issuedRequests[0].created_at)
+        ).getTime();
+
+        const approvedCorrectionAfterIssuance = existingCorrections.find(
+          (c) => c.status === 'APPROVED' && new Date(c.approved_at || c.updated_at).getTime() > issuanceTime
+        );
+
+        if (!approvedCorrectionAfterIssuance) {
+          const error = new Error(
+            'A degree certificate has already been issued for this student. A new request is available only after revocation or an approved academic record correction.'
+          );
+          error.status = 409;
+          error.code = 'CERTIFICATE_ALREADY_ISSUED';
+          throw error;
+        }
       }
     }
 

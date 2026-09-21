@@ -224,10 +224,19 @@ const certificatePdfService = {
       color: navyPrimary,
     });
 
-    // 8. Bottom Left: Issue Details, Authority & Serial ID
+    // 8. Bottom Left: Issue Details, Authorized Registrar Signature & Serial ID
     const formattedDate = issueDate instanceof Date 
       ? issueDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
       : String(issueDate);
+
+    // Authorized Registrar Digital Signature (Stylized script)
+    page.drawText('Dr. Rajesh K. Verma', {
+      x: 88,
+      y: 145,
+      size: 19,
+      font: fontTimesItalic,
+      color: navyPrimary,
+    });
 
     // Authority Signature Line
     page.drawLine({

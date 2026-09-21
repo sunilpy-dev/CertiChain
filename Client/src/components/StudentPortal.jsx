@@ -217,20 +217,91 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   // Mutual exclusion rule: Student cannot submit correction if an active certificate request exists OR active correction exists
   const isCorrectionBlocked = hasActiveCorrection || hasActiveRequest;
 
-  // Revocation & Correction Requirement Detection
+  // Revocation & Issued checks
   const revokedRequests = requests.filter((r) => r.status === 'REVOKED');
-  const hasRevokedCert = certificates.some((c) => c.status === 'REVOKED') || revokedRequests.length > 0;
-  const latestRevokedRequest = revokedRequests[0];
+  const latestRevokedRequest = revokedRequests.length > 0 ? revokedRequests[0] : null;
+  const latestCert = certificates.length > 0 ? certificates[0] : null;
+
+  const isRevoked = latestCert?.status === 'REVOKED' || (
+    latestRevokedRequest && (
+      !latestCert ||
+      new Date(latestRevokedRequest.updated_at || latestRevokedRequest.created_at).getTime() >= new Date(latestCert.issued_at || latestCert.created_at).getTime()
+    )
+  );
+
   const revocationTime = latestRevokedRequest
     ? new Date(latestRevokedRequest.updated_at || latestRevokedRequest.created_at).getTime()
-    : 0;
+    : (latestCert?.revoked_at ? new Date(latestCert.revoked_at).getTime() : 0);
 
   const approvedCorrectionAfterRevocation = corrections.find(
     (c) => c.status === 'APPROVED' && (!latestRevokedRequest || new Date(c.approved_at || c.updated_at).getTime() >= revocationTime)
   );
 
-  const isRevokedWithoutCorrection = hasRevokedCert && !approvedCorrectionAfterRevocation;
-  const isEligibleForCert = !hasActiveRequest && !hasActiveCorrection && !isRevokedWithoutCorrection;
+  const isRevokedWithoutCorrection = isRevoked && !approvedCorrectionAfterRevocation;
+
+  // Issued certificate check
+  const issuedCerts = certificates.filter((c) => c.status === 'ISSUED');
+  const latestIssuedCert = issuedCerts.length > 0 ? issuedCerts[0] : null;
+  const issuedRequests = requests.filter((r) => r.status === 'ISSUED');
+  const latestIssuedRequest = issuedRequests.length > 0 ? issuedRequests[0] : null;
+  const hasIssuedCert = !isRevoked && (Boolean(latestIssuedCert) || Boolean(latestIssuedRequest));
+
+  const issuanceTime = latestIssuedCert
+    ? new Date(latestIssuedCert.issued_at || latestIssuedCert.created_at).getTime()
+    : (latestIssuedRequest ? new Date(latestIssuedRequest.updated_at || latestIssuedRequest.created_at).getTime() : 0);
+
+  const approvedCorrectionAfterIssuance = corrections.find(
+    (c) => c.status === 'APPROVED' && new Date(c.approved_at || c.updated_at).getTime() > issuanceTime
+  );
+
+  const isIssuedWithoutCorrection = hasIssuedCert && !approvedCorrectionAfterIssuance;
+
+  // Final Certificate Request Eligibility:
+  const isEligibleForCert = !hasActiveRequest && !hasActiveCorrection && !isRevokedWithoutCorrection && !isIssuedWithoutCorrection;
+
+  const hasApprovedCorrectionForNewCert = (isRevoked && Boolean(approvedCorrectionAfterRevocation)) || (hasIssuedCert && Boolean(approvedCorrectionAfterIssuance));
+
+  const certButtonTooltip = hasActiveRequest
+    ? 'An active certificate request is currently in progress'
+    : hasActiveCorrection
+    ? 'Certificate requests are unavailable while your academic correction is under review.'
+    : isRevokedWithoutCorrection
+    ? 'Your previous certificate was revoked. Submit and approve an Academic Correction Request first.'
+    : isIssuedWithoutCorrection
+    ? 'Certificate already issued. A new request is available only after revocation or an approved academic record correction.'
+    : hasApprovedCorrectionForNewCert
+    ? 'Submit request for a new certificate with approved academic corrections'
+    : 'Submit a new certificate request';
+
+  const certButtonLabel = hasActiveRequest
+    ? 'Request In Progress'
+    : hasActiveCorrection
+    ? 'Correction In Progress'
+    : isRevokedWithoutCorrection
+    ? 'Correction Required'
+    : isIssuedWithoutCorrection
+    ? 'Certificate Issued'
+    : hasApprovedCorrectionForNewCert
+    ? 'Request New Certificate'
+    : 'Request Certificate';
+
+  const certButtonShortLabel = hasActiveRequest
+    ? 'Request In Progress'
+    : hasActiveCorrection
+    ? 'Correction In Progress'
+    : isRevokedWithoutCorrection
+    ? 'Correction Required'
+    : isIssuedWithoutCorrection
+    ? 'Certificate Issued'
+    : hasApprovedCorrectionForNewCert
+    ? 'New Request'
+    : 'New Request';
+
+  const correctionButtonTooltip = hasActiveCorrection
+    ? 'Academic correction in progress. You cannot submit another correction while one is pending.'
+    : hasActiveRequest
+    ? 'Academic correction is unavailable while your certificate request is being processed.'
+    : 'Submit an academic record correction request';
 
   const filteredRequests = requests.filter((req) => {
     if (statusFilter === 'ALL') return true;
@@ -280,13 +351,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               <button
                 onClick={handleOpenCorrectionModal}
                 disabled={isCorrectionBlocked}
-                title={
-                  hasActiveCorrection
-                    ? 'Academic correction in progress. You cannot submit another correction while one is pending.'
-                    : hasActiveRequest
-                    ? 'Active certificate request in progress. Academic corrections are locked until it resolves.'
-                    : 'Submit an academic record correction request'
-                }
+                title={correctionButtonTooltip}
                 className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-semibold rounded transition-colors shadow-xs ${
                   isCorrectionBlocked
                     ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
@@ -299,15 +364,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               <button
                 onClick={() => isEligibleForCert && setShowModal(true)}
                 disabled={!isEligibleForCert}
-                title={
-                  hasActiveRequest
-                    ? 'You already have an active certificate request in progress'
-                    : hasActiveCorrection
-                    ? 'Academic correction in progress. Certificate request blocked until approval.'
-                    : isRevokedWithoutCorrection
-                    ? 'Your previous certificate was revoked. Submit and approve an Academic Correction Request first.'
-                    : 'Submit a new certificate request'
-                }
+                title={certButtonTooltip}
                 className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
                   !isEligibleForCert
                     ? 'bg-slate-400 cursor-not-allowed opacity-75'
@@ -315,15 +372,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 }`}
               >
                 <Send className="w-4 h-4" />
-                <span>
-                  {hasActiveRequest
-                    ? 'Request In Progress'
-                    : hasActiveCorrection
-                    ? 'Correction In Progress'
-                    : isRevokedWithoutCorrection
-                    ? 'Correction Required'
-                    : 'Request Certificate'}
-                </span>
+                <span>{certButtonLabel}</span>
               </button>
             </div>
           </div>
@@ -376,7 +425,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               </div>
 
               <button
-                onClick={() => onSelectTab && onSelectTab('requests')}
+                onClick={() => onSelectTab && onSelectTab('corrections')}
                 className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 hover:text-amber-950 underline self-start sm:self-auto cursor-pointer"
               >
                 <span>View Correction Status</span>
@@ -386,7 +435,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
           )}
 
           {/* Approved Correction Notification Banner (Unlocked Eligibility) */}
-          {approvedCorrectionAfterRevocation && !hasActiveRequest && (
+          {hasApprovedCorrectionForNewCert && !hasActiveRequest && (
             <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
               <div className="flex items-start sm:items-center gap-3">
                 <div className="p-2 bg-emerald-100 text-emerald-900 rounded shrink-0">
@@ -493,8 +542,13 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
                   <button
                     onClick={handleOpenCorrectionModal}
-                    disabled={hasActiveCorrection}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                    disabled={isCorrectionBlocked}
+                    title={correctionButtonTooltip}
+                    className={`inline-flex items-center gap-1 px-3 py-1 rounded text-xs font-semibold transition-colors ${
+                      isCorrectionBlocked
+                        ? 'bg-white/10 text-slate-400 cursor-not-allowed border border-white/10 opacity-60'
+                        : 'bg-white/10 hover:bg-white/20 text-white border border-white/20 cursor-pointer'
+                    }`}
                   >
                     <Sparkles className="w-3 h-3 text-amber-300" />
                     <span>Request Correction</span>
@@ -630,10 +684,10 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               </button>
               <button
                 onClick={handleOpenCorrectionModal}
-                disabled={hasActiveCorrection}
-                title={hasActiveCorrection ? 'Academic correction in progress' : 'Submit an academic record correction request'}
+                disabled={isCorrectionBlocked}
+                title={correctionButtonTooltip}
                 className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-semibold rounded transition-colors shadow-xs ${
-                  hasActiveCorrection
+                  isCorrectionBlocked
                     ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
                     : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-50 cursor-pointer'
                 }`}
@@ -644,15 +698,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               <button
                 onClick={() => isEligibleForCert && setShowModal(true)}
                 disabled={!isEligibleForCert}
-                title={
-                  hasActiveRequest
-                    ? 'An active certificate request is currently in progress'
-                    : hasActiveCorrection
-                    ? 'Academic correction in progress. Certificate request blocked until approval.'
-                    : isRevokedWithoutCorrection
-                    ? 'Certificate revoked. Submit and approve an Academic Correction Request first.'
-                    : 'Submit a new certificate request'
-                }
+                title={certButtonTooltip}
                 className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white rounded transition-colors shadow-xs ${
                   !isEligibleForCert
                     ? 'bg-slate-400 cursor-not-allowed opacity-75'
@@ -660,15 +706,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 }`}
               >
                 <Plus className="w-4 h-4" />
-                <span>
-                  {hasActiveRequest
-                    ? 'Request In Progress'
-                    : hasActiveCorrection
-                    ? 'Correction In Progress'
-                    : isRevokedWithoutCorrection
-                    ? 'Correction Required'
-                    : 'New Request'}
-                </span>
+                <span>{certButtonShortLabel}</span>
               </button>
             </div>
           </div>
@@ -762,8 +800,14 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               </div>
 
               <button
-                onClick={() => setShowModal(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0"
+                onClick={() => isEligibleForCert && setShowModal(true)}
+                disabled={!isEligibleForCert}
+                title={certButtonTooltip}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white rounded shadow-xs self-start sm:self-auto shrink-0 ${
+                  !isEligibleForCert
+                    ? 'bg-slate-400 cursor-not-allowed opacity-75'
+                    : 'bg-[#0B192C] hover:bg-[#1E3E62] cursor-pointer'
+                }`}
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Submit New Request</span>
@@ -849,7 +893,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                     ? `No requests found with status "${statusFilter}".`
                     : 'Submit your degree certificate request to initiate official institutional verification.'}
                 </p>
-                {!hasActiveRequest && (
+                {isEligibleForCert && (
                   <button
                     onClick={() => setShowModal(true)}
                     className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
@@ -1410,13 +1454,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               <button
                 onClick={handleOpenCorrectionModal}
                 disabled={isCorrectionBlocked}
-                title={
-                  hasActiveCorrection
-                    ? 'Academic correction in progress. You cannot submit another correction while one is pending.'
-                    : hasActiveRequest
-                    ? 'Active certificate request in progress. Academic corrections are locked until it resolves.'
-                    : 'Submit an academic record correction request'
-                }
+                title={correctionButtonTooltip}
                 className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-semibold rounded transition-colors shadow-xs ${
                   isCorrectionBlocked
                     ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
