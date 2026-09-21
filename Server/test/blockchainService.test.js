@@ -315,4 +315,99 @@ test('Blockchain Verification Service Suite (Phase 7 Step 2)', async (t) => {
       (err) => err.code === 'ISSUER_WALLET_MISMATCH'
     );
   });
+
+  // 8. Certificate Revocation Verification (Phase 10)
+  await t.test('8. Full pipeline certificate revocation verification', async () => {
+    const service = new BlockchainService();
+    const validRevokeTxHash = '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef';
+
+    service.verifyTransactionReceipt = async (txHash) => {
+      if (txHash === validRevokeTxHash) {
+        return {
+          transactionHash: validRevokeTxHash,
+          blockNumber: 105,
+          blockHash: '0xblock105',
+          from: authorizedIssuerAddress,
+          to: service.contractAddress,
+          status: 'CONFIRMED',
+          confirmations: 1,
+        };
+      }
+      throw new Error('Transaction reverted');
+    };
+
+    service.getOnChainCertificate = async (certId) => {
+      if (certId === 'REVOKED-CERT') {
+        return {
+          certificateId: 'REVOKED-CERT',
+          certificateHash: sampleBytes32Hash,
+          issuerWallet: authorizedIssuerAddress,
+          issuedAt: 1700000000,
+          revokedAt: 1700005000,
+          status: 2,
+          statusName: 'REVOKED',
+        };
+      }
+      if (certId === sampleCertId) {
+        return {
+          certificateId: sampleCertId,
+          certificateHash: sampleBytes32Hash,
+          issuerWallet: authorizedIssuerAddress,
+          issuedAt: 1700000000,
+          revokedAt: 0,
+          status: 1,
+          statusName: 'ISSUED',
+        };
+      }
+      return {
+        certificateId: '',
+        certificateHash: ethers.ZeroHash,
+        issuerWallet: ethers.ZeroAddress,
+        issuedAt: 0,
+        revokedAt: 0,
+        status: 0,
+        statusName: 'NOT_FOUND',
+      };
+    };
+
+    service.verifyIssuerWallet = async (wallet) => {
+      if (wallet.toLowerCase() === authorizedIssuerAddress.toLowerCase()) {
+        return { isAuthorized: true, role: 'AUTHORIZED_ISSUER', ownerAddress };
+      }
+      return { isAuthorized: false, role: 'UNAUTHORIZED', ownerAddress };
+    };
+
+    // Case A: Successful revocation verification
+    const revokeResult = await service.verifyCertificateRevocation({
+      transactionHash: validRevokeTxHash,
+      certificateId: 'REVOKED-CERT',
+      allowedIssuerWallet: authorizedIssuerAddress,
+    });
+    assert.strictEqual(revokeResult.verified, true);
+    assert.strictEqual(revokeResult.transaction.blockNumber, 105);
+    assert.strictEqual(revokeResult.onChainRecord.certificateId, 'REVOKED-CERT');
+    assert.strictEqual(revokeResult.onChainRecord.status, 'REVOKED');
+    assert.strictEqual(revokeResult.onChainRecord.revokedAt, 1700005000);
+
+    // Case B: Rejection if on-chain status is not REVOKED (e.g. still ISSUED)
+    await assert.rejects(
+      async () =>
+        service.verifyCertificateRevocation({
+          transactionHash: validRevokeTxHash,
+          certificateId: sampleCertId,
+        }),
+      (err) => err.code === 'CERTIFICATE_STATUS_NOT_REVOKED'
+    );
+
+    // Case C: Allowed Issuer Wallet mismatch
+    await assert.rejects(
+      async () =>
+        service.verifyCertificateRevocation({
+          transactionHash: validRevokeTxHash,
+          certificateId: 'REVOKED-CERT',
+          allowedIssuerWallet: '0x000000000000000000000000000000000000dEaD',
+        }),
+      (err) => err.code === 'ISSUER_WALLET_MISMATCH'
+    );
+  });
 });

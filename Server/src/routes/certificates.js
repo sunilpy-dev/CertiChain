@@ -46,4 +46,12 @@ router.post(
   certificateController.recordBlockchainTransaction
 );
 
+// Record and verify on-chain revocation transaction
+router.post(
+  '/:certificateId/record-revocation-tx',
+  authorize(['INSTITUTION_ADMIN', 'PLATFORM_ADMIN']),
+  certificateController.recordRevocationTransaction
+);
+
 module.exports = router;
+

@@ -110,6 +110,13 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  recordRevocationTransaction: (certificateId, data) =>
+    request(`/certificates/${certificateId}/record-revocation-tx`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+
   downloadCertificatePdf: async (certificateId, filename) => {
     const token = tokenStorage.get();
     const headers = token ? { Authorization: `Bearer ${token}` } : {};

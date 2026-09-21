@@ -565,6 +565,153 @@ class BlockchainService {
       issuerAuthorization: issuerAuth,
     };
   }
+
+  /**
+   * High-level comprehensive verification combining all on-chain checks for certificate revocation
+   * Verifies network, transaction receipt, on-chain record status (REVOKED = 2), revokedAt timestamp, and revoker authorization
+   * @param {object} params
+   * @param {string} params.transactionHash
+   * @param {string} params.certificateId
+   * @param {string} [params.allowedIssuerWallet]
+   * @returns {Promise<{ verified: boolean, transaction: object, onChainRecord: object, issuerAuthorization: object }>}
+   */
+  async verifyCertificateRevocation({
+    transactionHash,
+    certificateId,
+    allowedIssuerWallet = null,
+  }) {
+    const correlationId = `bc-revoke-verify-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] START verifyCertificateRevocation()`, {
+      certificateId,
+      transactionHash,
+      allowedIssuerWallet,
+      contractAddress: this.contractAddress,
+      expectedChainId: this.expectedChainId,
+      rpcUrl: this.rpcUrl,
+    });
+
+    // 1. Verify blockchain network connectivity
+    const network = await this.verifyNetwork();
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Network verified:`, network);
+
+    // 2. Independently verify transaction receipt on-chain
+    const txReceipt = await this.verifyTransactionReceipt(transactionHash);
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Transaction receipt verified:`, {
+      status: txReceipt.status,
+      blockNumber: txReceipt.blockNumber,
+      blockHash: txReceipt.blockHash,
+      from: txReceipt.from,
+      to: txReceipt.to,
+      confirmations: txReceipt.confirmations,
+    });
+
+    // 3. Query on-chain certificate record
+    const onChainRecord = await this.getOnChainCertificate(certificateId);
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] On-chain certificate record fetched:`, onChainRecord);
+
+    // 4. Verify certificate ID match
+    if (!onChainRecord.certificateId || onChainRecord.certificateId !== certificateId.trim()) {
+      const error = new Error(
+        `On-chain certificate ID mismatch. Requested '${certificateId.trim()}', but on-chain record returned '${onChainRecord.certificateId}'.`
+      );
+      error.status = 400;
+      error.code = 'CERTIFICATE_ID_MISMATCH';
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] FAILURE - Certificate ID mismatch`);
+      throw error;
+    }
+
+    // 5. Verify on-chain status is REVOKED (2)
+    if (onChainRecord.status !== 2) {
+      const statusLabel = onChainRecord.statusName;
+      const error = new Error(
+        `On-chain certificate status is '${statusLabel}' (code ${onChainRecord.status}). Expected 'REVOKED' (code 2).`
+      );
+      error.status = 400;
+      error.code = 'CERTIFICATE_STATUS_NOT_REVOKED';
+      error.details = { onChainStatus: statusLabel, statusCode: onChainRecord.status };
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] FAILURE - Certificate status is not REVOKED (${statusLabel})`);
+      throw error;
+    }
+
+    // 6. Verify on-chain revokedAt timestamp > 0
+    if (!onChainRecord.revokedAt || onChainRecord.revokedAt <= 0) {
+      const error = new Error('On-chain revocation timestamp is invalid or zero.');
+      error.status = 400;
+      error.code = 'INVALID_REVOCATION_TIMESTAMP';
+      throw error;
+    }
+
+    // 7. Identify the transaction sender/revoker wallet & verify authorization on smart contract
+    const revokerWallet = txReceipt.from || onChainRecord.issuerWallet;
+    const issuerAuth = await this.verifyIssuerWallet(revokerWallet);
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Revoker wallet authorization result:`, issuerAuth);
+
+    if (!issuerAuth.isAuthorized) {
+      const error = new Error(
+        `On-chain revoker wallet '${revokerWallet}' is not authorized on the CertiChain contract.`
+      );
+      error.status = 403;
+      error.code = 'UNAUTHORIZED_ISSUER_WALLET';
+      error.details = { revokerWallet };
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] FAILURE - Unauthorized revoker wallet`);
+      throw error;
+    }
+
+    // 8. If an allowed issuer wallet is specified (from institution profile), enforce match
+    if (allowedIssuerWallet) {
+      let normalizedAllowed;
+      let normalizedActual;
+      try {
+        normalizedAllowed = ethers.getAddress(allowedIssuerWallet.toLowerCase());
+        normalizedActual = ethers.getAddress(revokerWallet.toLowerCase());
+      } catch {
+        const error = new Error('Invalid Ethereum address supplied for allowedIssuerWallet.');
+        error.status = 400;
+        error.code = 'INVALID_ISSUER_ADDRESS';
+        throw error;
+      }
+
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] Institutional revoker wallet match check:`, {
+        allowed: normalizedAllowed,
+        actual: normalizedActual,
+        match: normalizedAllowed === normalizedActual,
+      });
+
+      if (normalizedAllowed !== normalizedActual) {
+        const error = new Error(
+          `Revoker wallet mismatch. Expected institution wallet '${normalizedAllowed}', but revocation was submitted by '${normalizedActual}'.`
+        );
+        error.status = 403;
+        error.code = 'ISSUER_WALLET_MISMATCH';
+        error.details = { expected: normalizedAllowed, actual: normalizedActual };
+        throw error;
+      }
+    }
+
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${transactionHash}] SUCCESS - Full on-chain revocation verification passed!`);
+
+    return {
+      verified: true,
+      transaction: {
+        transactionHash: txReceipt.transactionHash,
+        blockNumber: txReceipt.blockNumber,
+        blockHash: txReceipt.blockHash,
+        from: txReceipt.from,
+        to: txReceipt.to,
+        status: txReceipt.status,
+        confirmations: txReceipt.confirmations,
+      },
+      onChainRecord: {
+        certificateId: onChainRecord.certificateId,
+        certificateHash: onChainRecord.certificateHash,
+        issuerWallet: onChainRecord.issuerWallet,
+        issuedAt: onChainRecord.issuedAt,
+        revokedAt: onChainRecord.revokedAt,
+        status: onChainRecord.statusName,
+      },
+      issuerAuthorization: issuerAuth,
+    };
+  }
 }
 
 const blockchainService = new BlockchainService();

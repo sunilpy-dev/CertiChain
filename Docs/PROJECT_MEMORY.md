@@ -11,13 +11,13 @@
 
 ## Current Status
 
-- **Completed Phases:** PHASE 0 through PHASE 10.0.2 (Completed & Verified)
-- **Current Baseline:** Phase 10.0.2 — Multi-Tenant Institutional RBAC, Department Scoping, Derived Student Subdomains, Issuer-Wallet Lifecycle & Pre-Issuance Safety
+- **Completed Phases:** PHASE 0 through PHASE 10 (Completed & Verified)
+- **Current Baseline:** Phase 10 — Certificate Revocation, Multi-Tenant Lifecycle Hardening, Parcel-Delivery Transaction Steppers & End-to-End Traceability
 - **Verification Status:**
-  - **Backend Automated Test Suite:** **191 / 191 tests passing (0 failures)** across all integration suites.
+  - **Backend Automated Test Suite:** **199 / 199 tests passing (0 failures)** across all integration suites.
   - **Smart Contract Test Suite:** **4 / 4 Hardhat tests passing (0 failures)**.
   - **Frontend Production Build:** Vite build passing with **0 errors**.
-  - **Git Checkpoint Status:** All changes tested and verified, ready for final Phase 10.0.2 checkpoint commit and tag.
+  - **Check Ready:** All components, tests, and user experience flows verified end-to-end.
 
 ---
 
@@ -196,6 +196,7 @@
 | DEC-020 | No paid cloud/API dependency is required for MVP. |
 | DEC-021 | Institutions have a base `email_domain`; Student emails are derived as `@student.<email_domain>`; Authority emails use `@<email_domain>`. |
 | DEC-022 | Institutional issuer wallet is stored on `institutions.wallet_address` (checksummed) and enforced both in pre-issuance MetaMask checks and backend transaction recording. |
+| DEC-023 | Certificate Revocation is executed on-chain via smart contract `revokeCertificate()` by authorized Registrar wallet, validated independently on-chain by backend `verifyCertificateRevocation()`, captures mandatory off-chain reason (min 10 chars), updates status to `REVOKED`, and creates immutable audit log while preserving public verification traceability. |
 
 ---
 
@@ -210,10 +211,10 @@
 ## Locked Roles & Permissions
 
 - **`PLATFORM_ADMIN`**: Global platform administrator. Manages institutions, academic departments, rotates issuer wallets, and provisions Registrars and Department Officers.
-- **`INSTITUTION_ADMIN` (Registrar)**: Institutional administrator. Approves verified degree candidate requests, generates PDFs, executes blockchain issuance transactions using the registered institutional issuer wallet, revokes certificates, and enrolls students across departments in their institution.
-- **`DEPARTMENT_OFFICER`**: Departmental review officer. Evaluates and verifies academic candidate eligibility for student requests within their assigned department, and enrolls students into their assigned department roster.
-- **`STUDENT`**: Degree candidate. Requests degree certificates, views status, downloads issued PDF certificate, and views academic snapshot.
-- **`PUBLIC_VERIFIER`**: Unauthenticated public verifier. Verifies certificate authenticity via QR code / Certificate ID or inspects uploaded PDF files for cryptographic integrity.
+- **`INSTITUTION_ADMIN` (Registrar)**: Institutional administrator. Approves verified degree candidate requests, generates PDFs, executes blockchain issuance transactions using the registered institutional issuer wallet, executes blockchain revocation transactions with mandatory off-chain reason, and enrolls students across departments in their institution.
+- **`DEPARTMENT_OFFICER`**: Departmental review officer. Evaluates and verifies academic candidate eligibility for student requests within their assigned department, and enrolls students into their assigned department roster. Cannot issue or revoke certificates.
+- **`STUDENT`**: Degree candidate. Requests degree certificates, views status, downloads issued PDF certificate, and views academic snapshot. Cannot issue or revoke certificates.
+- **`PUBLIC_VERIFIER`**: Unauthenticated public verifier. Verifies certificate authenticity via QR code / Certificate ID or inspects uploaded PDF files for cryptographic integrity. Displays `REVOKED` verdict with timestamp and reason for revoked certificates.
 
 ---
 
@@ -226,3 +227,4 @@
 - Do NOT rewrite certificate generation or PDF templating logic.
 - Do NOT modify Phase 8 public verification or Phase 9 PDF forensic inspection logic.
 - Do NOT change student email domain architecture away from derived `@student.<institution.email_domain>`.
+- Do NOT modify Phase 10 revocation transaction verification or off-chain reason enforcement.

@@ -38,6 +38,15 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
   const [feedback, setFeedback] = useState(null);
   const [copiedKey, setCopiedKey] = useState(null);
 
+  const formatDateTime = (dateVal) => {
+    if (!dateVal) return '—';
+    const d = new Date(dateVal);
+    if (isNaN(d.getTime())) return '—';
+    const dateStr = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+    return `${dateStr} • ${timeStr}`;
+  };
+
   const handleCopy = (text, key) => {
     if (!text) return;
     navigator.clipboard.writeText(String(text));
@@ -494,6 +503,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 { id: 'DEPARTMENT_VERIFIED', label: 'Verified' },
                 { id: 'APPROVED', label: 'Approved' },
                 { id: 'ISSUED', label: 'Issued' },
+                { id: 'REVOKED', label: 'Revoked' },
                 { id: 'REJECTED', label: 'Rejected' },
               ].map((tab) => (
                 <button
@@ -526,6 +536,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 <option value="DEPARTMENT_VERIFIED">Department Verified</option>
                 <option value="APPROVED">Registrar Approved</option>
                 <option value="ISSUED">Issued</option>
+                <option value="REVOKED">Revoked</option>
                 <option value="REJECTED">Rejected</option>
               </select>
             </div>
@@ -572,367 +583,508 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
               </div>
             ) : (
               <div className="divide-y divide-slate-200">
-                {filteredRequests.map((req) => (
-                  <div key={req.id} className="p-4 sm:p-6 space-y-4">
-                    {/* Header Row */}
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                      <div className="flex items-start sm:items-center gap-3 min-w-0">
-                        <div className="p-2.5 bg-slate-100 text-[#0B192C] rounded border border-slate-200 shrink-0">
-                          <Award className="w-5 h-5 text-[#0B192C]" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="font-bold text-slate-900 text-sm truncate">
-                            Bachelor of Engineering Degree Certificate
+                {filteredRequests.map((req) => {
+                  const certId = req.certificate_id || req.issued_certificate_id;
+                  const matchingCert = certificates.find(
+                    (c) => c.id === certId || c.certificate_id === certId || c.request_id === req.id
+                  );
+                  const isRevoked = req.status === 'REVOKED' || req.certificate_status === 'REVOKED' || matchingCert?.status === 'REVOKED';
+                  const isIssued = req.status === 'ISSUED' || matchingCert?.status === 'ISSUED';
+                  const blockchain = matchingCert?.blockchain;
+
+                  return (
+                    <div key={req.id} className="p-4 sm:p-6 space-y-4">
+                      {/* Header Row */}
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="flex items-start sm:items-center gap-3 min-w-0">
+                          <div className="p-2.5 bg-slate-100 text-[#0B192C] rounded border border-slate-200 shrink-0">
+                            <Award className="w-5 h-5 text-[#0B192C]" />
                           </div>
-                          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
-                            <span>Submitted on {new Date(req.created_at).toLocaleDateString()}</span>
-                            <span>•</span>
-                            <span>Department: {req.department_name || profile?.departmentName}</span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 text-sm truncate">
+                              Bachelor of Engineering Degree Certificate
+                            </div>
+                            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
+                              <span>Submitted on {formatDateTime(req.created_at)}</span>
+                              <span>•</span>
+                              <span>Department: {req.department_name || profile?.departmentName}</span>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="shrink-0 self-start sm:self-auto">
-                        <StatusBadge status={req.status} />
-                      </div>
-                    </div>
-
-                    {/* Request Statement */}
-                    {req.request_reason && (
-                      <div className="bg-slate-50 p-3.5 rounded border border-slate-200 text-xs text-slate-700">
-                        <span className="font-bold text-slate-900">Student Statement: </span>
-                        {req.request_reason}
-                      </div>
-                    )}
-
-                    {/* Rejection Alert */}
-                    {req.status === 'REJECTED' && req.rejection_reason && (
-                      <div className="bg-rose-50 p-3.5 rounded border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
-                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                        <div>
-                          <span className="font-bold">Evaluation Feedback / Rejection Note: </span>
-                          {req.rejection_reason}
+                        <div className="shrink-0 self-start sm:self-auto">
+                          <StatusBadge status={isRevoked ? 'REVOKED' : req.status} />
                         </div>
                       </div>
-                    )}
 
-                    {/* Student Request Lifecycle: Vertical Progress Timeline */}
-                    <div className="pt-3 pb-1 border-t border-slate-100">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">
-                        Request Lifecycle & Verification Pipeline
-                      </div>
+                      {/* Request Statement */}
+                      {req.request_reason && (
+                        <div className="bg-slate-50 p-3.5 rounded border border-slate-200 text-xs text-slate-700">
+                          <span className="font-bold text-slate-900">Student Statement: </span>
+                          {req.request_reason}
+                        </div>
+                      )}
 
-                      {(() => {
-                        const isDeptDone = Boolean(req.verified_at || ['DEPARTMENT_VERIFIED', 'APPROVED', 'ISSUED'].includes(req.status));
-                        const isDeptRejected = req.status === 'REJECTED' && !req.verified_at;
-                        const isDeptActive = req.status === 'PENDING_VERIFICATION';
+                      {/* Rejection Alert */}
+                      {req.status === 'REJECTED' && req.rejection_reason && (
+                        <div className="bg-rose-50 p-3.5 rounded border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-bold">Evaluation Feedback / Rejection Note: </span>
+                            {req.rejection_reason}
+                          </div>
+                        </div>
+                      )}
 
-                        const isRegDone = Boolean(req.approved_at || ['APPROVED', 'ISSUED'].includes(req.status));
-                        const isRegRejected = req.status === 'REJECTED' && Boolean(req.verified_at);
-                        const isRegActive = req.status === 'DEPARTMENT_VERIFIED';
+                      {/* Student Request Lifecycle: Vertical Progress Timeline */}
+                      <div className="pt-3 pb-1 border-t border-slate-100">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">
+                          Request Lifecycle & Verification Pipeline
+                        </div>
 
-                        const isIssueDone = req.status === 'ISSUED' || Boolean(req.certificate_id || req.issued_certificate_id);
-                        const isIssueActive = req.status === 'APPROVED';
+                        {(() => {
+                          const isDeptDone = Boolean(req.verified_at || ['DEPARTMENT_VERIFIED', 'APPROVED', 'ISSUED', 'REVOKED'].includes(req.status));
+                          const isDeptRejected = req.status === 'REJECTED' && !req.verified_at;
+                          const isDeptActive = req.status === 'PENDING_VERIFICATION';
 
-                        const steps = [
-                          {
-                            id: 'submitted',
-                            title: '1. Request Submitted',
-                            state: 'COMPLETED',
-                            timestamp: req.created_at ? new Date(req.created_at).toLocaleString() : null,
-                            description: 'Official degree issuance request registered in student registry portal.',
-                          },
-                          {
-                            id: 'dept',
-                            title: '2. Department Verification',
-                            state: isDeptRejected ? 'REJECTED' : isDeptDone ? 'COMPLETED' : isDeptActive ? 'ACTIVE' : 'PENDING',
-                            timestamp: req.verified_at ? new Date(req.verified_at).toLocaleDateString() : null,
-                            description: isDeptRejected
-                              ? (req.rejection_reason || 'Academic eligibility verification was not approved.')
-                              : isDeptDone
-                              ? 'Academic transcript, CGPA, and course credentials verified by Department Officer.'
-                              : isDeptActive
-                              ? 'Under evaluation by Department Officer for academic records check.'
-                              : 'Awaiting department verification clearance.',
-                          },
-                          {
-                            id: 'registrar',
-                            title: '3. Registrar Approval',
-                            state: isRegRejected ? 'REJECTED' : isRegDone ? 'COMPLETED' : isRegActive ? 'ACTIVE' : 'PENDING',
-                            timestamp: req.approved_at ? new Date(req.approved_at).toLocaleDateString() : null,
-                            description: isRegRejected
-                              ? (req.rejection_reason || 'Registrar institutional review concluded.')
-                              : isRegDone
-                              ? 'Institutional approval granted by Registrar.'
-                              : isRegActive
-                              ? 'Currently in Institutional Registrar approval queue.'
-                              : 'Pending department verification clearance.',
-                          },
-                          {
-                            id: 'issuance',
-                            title: '4. Blockchain Registration & Issuance',
-                            state: isIssueDone ? 'COMPLETED' : isIssueActive ? 'ACTIVE' : 'PENDING',
-                            timestamp: null,
-                            description: isIssueDone
-                              ? 'Official degree certificate generated with embedded QR verification code and cryptographic hash registered on the ledger.'
-                              : isIssueActive
-                              ? 'Approved by Registrar. Ready for official diploma PDF generation and blockchain registration.'
-                              : 'Pending institutional approval clearance.',
-                          },
-                        ];
+                          const isRegDone = Boolean(req.approved_at || ['APPROVED', 'ISSUED', 'REVOKED'].includes(req.status));
+                          const isRegRejected = req.status === 'REJECTED' && Boolean(req.verified_at);
+                          const isRegActive = req.status === 'DEPARTMENT_VERIFIED';
 
-                        return (
-                          <div className="relative pl-1 sm:pl-2">
-                            {steps.map((step, idx) => {
-                              const isLast = idx === steps.length - 1;
+                          const isIssueDone = ['ISSUED', 'REVOKED'].includes(req.status) || Boolean(req.certificate_id || req.issued_certificate_id);
+                          const isIssueActive = req.status === 'APPROVED';
 
-                              return (
-                                <div key={step.id} className="relative flex items-start gap-3.5 pb-5 last:pb-1">
-                                  {/* Vertical connecting line */}
-                                  {!isLast && (
-                                    <div
-                                      className={`absolute left-[15px] top-8 bottom-0 w-0.5 ${
-                                        step.state === 'COMPLETED' ? 'bg-emerald-400' : 'bg-slate-200'
-                                      }`}
-                                    />
-                                  )}
+                          const steps = [
+                            {
+                              id: 'submitted',
+                              title: '1. Request Submitted',
+                              state: 'COMPLETED',
+                              timestamp: req.created_at ? formatDateTime(req.created_at) : null,
+                              description: 'Official degree issuance request registered in student registry portal.',
+                            },
+                            {
+                              id: 'dept',
+                              title: '2. Department Verification',
+                              state: isDeptRejected ? 'REJECTED' : isDeptDone ? 'COMPLETED' : isDeptActive ? 'ACTIVE' : 'PENDING',
+                              timestamp: req.verified_at ? formatDateTime(req.verified_at) : null,
+                              description: isDeptRejected
+                                ? (req.rejection_reason || 'Academic eligibility verification was not approved.')
+                                : isDeptDone
+                                ? 'Academic transcript, CGPA, and course credentials verified by Department Officer.'
+                                : isDeptActive
+                                ? 'Under evaluation by Department Officer for academic records check.'
+                                : 'Awaiting department verification clearance.',
+                            },
+                            {
+                              id: 'registrar',
+                              title: '3. Registrar Approval',
+                              state: isRegRejected ? 'REJECTED' : isRegDone ? 'COMPLETED' : isRegActive ? 'ACTIVE' : 'PENDING',
+                              timestamp: req.approved_at ? formatDateTime(req.approved_at) : null,
+                              description: isRegRejected
+                                ? (req.rejection_reason || 'Registrar institutional review concluded.')
+                                : isRegDone
+                                ? 'Institutional approval granted by Registrar.'
+                                : isRegActive
+                                ? 'Currently in Institutional Registrar approval queue.'
+                                : 'Pending department verification clearance.',
+                            },
+                            {
+                              id: 'issuance',
+                              title: '4. Blockchain Registration & Issuance',
+                              state: isIssueDone ? 'COMPLETED' : isIssueActive ? 'ACTIVE' : 'PENDING',
+                              timestamp: (req.issued_at || matchingCert?.issue_date) ? formatDateTime(req.issued_at || matchingCert?.issue_date) : null,
+                              description: isIssueDone
+                                ? 'Official degree certificate generated with embedded QR verification code and cryptographic hash registered on the ledger.'
+                                : isIssueActive
+                                ? 'Approved by Registrar. Ready for official diploma PDF generation and blockchain registration.'
+                                : 'Pending institutional approval clearance.',
+                            },
+                          ];
 
-                                  {/* Step Indicator Circle */}
-                                  <div className="relative z-10 shrink-0">
-                                    {step.state === 'COMPLETED' ? (
-                                      <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center ring-4 ring-emerald-50 shadow-xs">
-                                        <CheckCircle2 className="w-4 h-4" />
-                                      </div>
-                                    ) : step.state === 'ACTIVE' ? (
-                                      <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center ring-4 ring-blue-100 shadow-xs animate-pulse">
-                                        <Clock className="w-4 h-4" />
-                                      </div>
-                                    ) : step.state === 'REJECTED' ? (
-                                      <div className="w-8 h-8 rounded-full bg-rose-600 text-white flex items-center justify-center ring-4 ring-rose-100 shadow-xs">
-                                        <AlertCircle className="w-4 h-4" />
-                                      </div>
-                                    ) : (
-                                      <div className="w-8 h-8 rounded-full bg-white border-2 border-slate-300 text-slate-400 flex items-center justify-center text-xs font-bold">
-                                        <span className="w-2 h-2 rounded-full bg-slate-300" />
-                                      </div>
+                          if (isRevoked) {
+                            steps.push({
+                              id: 'revocation',
+                              title: '5. Certificate Revocation',
+                              state: 'REJECTED',
+                              timestamp: (req.revoked_at || matchingCert?.revoked_at || blockchain?.confirmedAt)
+                                ? formatDateTime(req.revoked_at || matchingCert?.revoked_at || blockchain?.confirmedAt)
+                                : null,
+                              description: `Certificate revoked by Registrar. Reason: "${req.revocation_reason || matchingCert?.revocation_reason || 'Administrative revocation'}". Revocation status recorded on the blockchain ledger.`,
+                            });
+                          }
+
+                          return (
+                            <div className="relative pl-1 sm:pl-2">
+                              {steps.map((step, idx) => {
+                                const isLast = idx === steps.length - 1;
+
+                                return (
+                                  <div key={step.id} className="relative flex items-start gap-3.5 pb-5 last:pb-1">
+                                    {/* Vertical connecting line */}
+                                    {!isLast && (
+                                      <div
+                                        className={`absolute left-[15px] top-8 bottom-0 w-0.5 ${
+                                          step.state === 'COMPLETED' ? 'bg-emerald-400' : 'bg-slate-200'
+                                        }`}
+                                      />
                                     )}
-                                  </div>
 
-                                  {/* Step Details */}
-                                  <div className="min-w-0 flex-1 pt-1">
-                                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        <span
-                                          className={`text-xs sm:text-sm font-bold ${
-                                            step.state === 'COMPLETED'
-                                              ? 'text-slate-900'
-                                              : step.state === 'ACTIVE'
-                                              ? 'text-blue-900'
-                                              : step.state === 'REJECTED'
-                                              ? 'text-rose-900'
-                                              : 'text-slate-500'
-                                          }`}
-                                        >
-                                          {step.title}
-                                        </span>
-
-                                        {step.state === 'ACTIVE' && (
-                                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                                            Current Stage
-                                          </span>
-                                        )}
-                                        {step.state === 'COMPLETED' && (
-                                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                            Completed
-                                          </span>
-                                        )}
-                                        {step.state === 'REJECTED' && (
-                                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                                            Rejected
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      {step.timestamp && (
-                                        <span className="text-[11px] font-mono-crypto text-slate-500">
-                                          {step.timestamp}
-                                        </span>
+                                    {/* Step Indicator Circle */}
+                                    <div className="relative z-10 shrink-0">
+                                      {step.state === 'COMPLETED' ? (
+                                        <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center ring-4 ring-emerald-50 shadow-xs">
+                                          <CheckCircle2 className="w-4 h-4" />
+                                        </div>
+                                      ) : step.state === 'ACTIVE' ? (
+                                        <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center ring-4 ring-blue-100 shadow-xs animate-pulse">
+                                          <Clock className="w-4 h-4" />
+                                        </div>
+                                      ) : step.state === 'REJECTED' ? (
+                                        <div className="w-8 h-8 rounded-full bg-rose-600 text-white flex items-center justify-center ring-4 ring-rose-100 shadow-xs">
+                                          <AlertCircle className="w-4 h-4" />
+                                        </div>
+                                      ) : (
+                                        <div className="w-8 h-8 rounded-full bg-white border-2 border-slate-300 text-slate-400 flex items-center justify-center text-xs font-bold">
+                                          <span className="w-2 h-2 rounded-full bg-slate-300" />
+                                        </div>
                                       )}
                                     </div>
 
-                                    <p
-                                      className={`text-xs mt-1 leading-relaxed ${
-                                        step.state === 'COMPLETED'
-                                          ? 'text-slate-600'
-                                          : step.state === 'ACTIVE'
-                                          ? 'text-blue-800 font-medium'
-                                          : step.state === 'REJECTED'
-                                          ? 'text-rose-700'
-                                          : 'text-slate-400'
-                                      }`}
-                                    >
-                                      {step.description}
-                                    </p>
+                                    {/* Step Details */}
+                                    <div className="min-w-0 flex-1 pt-1">
+                                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span
+                                            className={`text-xs sm:text-sm font-bold ${
+                                              step.state === 'COMPLETED'
+                                                ? 'text-slate-900'
+                                                : step.state === 'ACTIVE'
+                                                ? 'text-blue-900'
+                                                : step.state === 'REJECTED'
+                                                ? 'text-rose-900'
+                                                : 'text-slate-500'
+                                            }`}
+                                          >
+                                            {step.title}
+                                          </span>
+
+                                          {step.state === 'ACTIVE' && (
+                                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                                              Current Stage
+                                            </span>
+                                          )}
+                                          {step.state === 'COMPLETED' && (
+                                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                              Completed
+                                            </span>
+                                          )}
+                                          {step.state === 'REJECTED' && (
+                                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                              {step.id === 'revocation' ? 'Revoked' : 'Rejected'}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        {step.timestamp && (
+                                          <span className="text-[11px] font-mono-crypto text-slate-500">
+                                            {step.timestamp}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <p
+                                        className={`text-xs mt-1 leading-relaxed ${
+                                          step.state === 'COMPLETED'
+                                            ? 'text-slate-600'
+                                            : step.state === 'ACTIVE'
+                                            ? 'text-blue-800 font-medium'
+                                            : step.state === 'REJECTED'
+                                            ? 'text-rose-700'
+                                            : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {step.description}
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </div>
+
+                      {/* Generated / Issued Certificate Section */}
+                      {(req.certificate_id || req.issued_certificate_id || matchingCert) && (() => {
+                        if (isRevoked) {
+                          return (
+                            <div className="bg-rose-50/80 border border-rose-300 rounded-lg p-4 sm:p-5 space-y-3.5 shadow-xs">
+                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-rose-200">
+                                <div className="flex items-center gap-3">
+                                  <div className="p-2.5 bg-rose-600 text-white rounded shrink-0">
+                                    <AlertCircle className="w-5 h-5" />
+                                  </div>
+                                  <div>
+                                    <div className="text-xs sm:text-sm font-serif-academic font-bold text-rose-950 flex flex-wrap items-center gap-2">
+                                      <span>CERTIFICATE REVOKED</span>
+                                      <span className="font-mono-crypto px-2 py-0.5 rounded bg-rose-100 text-rose-900 text-xs font-semibold">
+                                        {matchingCert?.certificate_id || certId}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded bg-rose-200 text-rose-950 text-[10px] font-bold uppercase tracking-wider">
+                                        Revoked on Blockchain
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-rose-800 mt-0.5">
+                                      This certificate was officially revoked and is no longer a valid credential. Traceability remains preserved on the ledger.
+                                    </div>
                                   </div>
                                 </div>
-                              );
-                            })}
+                              </div>
+
+                              {/* Official Revocation Notice Box */}
+                              <div className="p-3 bg-white/90 rounded border border-rose-200 text-xs space-y-1">
+                                <div className="flex items-center gap-1.5 text-rose-900 font-bold uppercase text-[10px] tracking-wider">
+                                  <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>Official Revocation Reason</span>
+                                </div>
+                                <p className="text-rose-950 font-medium italic">
+                                  "{req.revocation_reason || matchingCert?.revocation_reason || 'Administrative Revocation'}"
+                                </p>
+                                <div className="text-[11px] text-rose-700 font-mono-crypto pt-1">
+                                  Revoked on: {formatDateTime(req.revoked_at || matchingCert?.revoked_at || blockchain?.confirmedAt)}
+                                </div>
+                              </div>
+
+                              {/* Immutable On-Chain Proof Grid */}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                <div className="p-2.5 bg-white rounded border border-rose-200/80 space-y-0.5">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase block">Blockchain Status</span>
+                                  <div className="font-bold text-rose-700 font-mono-crypto">
+                                    REVOKED
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-rose-200/80 space-y-0.5">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase block">Network & Chain ID</span>
+                                  <div className="font-semibold text-slate-800">
+                                    {blockchain?.network || 'Hardhat Local'}
+                                    <span className="ml-1.5 font-mono text-[11px] text-slate-600 font-bold">
+                                      (Chain ID: {blockchain?.chainId || 31337})
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-rose-200/80 space-y-0.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-slate-400 text-[10px] font-bold uppercase">Transaction Hash</span>
+                                    {blockchain?.transactionHash && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopy(blockchain.transactionHash, 'stuTxHash')}
+                                        className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                        title="Copy Transaction Hash"
+                                      >
+                                        {copiedKey === 'stuTxHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain?.transactionHash}>
+                                    {blockchain?.transactionHash || '—'}
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-rose-200/80 space-y-0.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-slate-400 text-[10px] font-bold uppercase">Issuer Authority Wallet</span>
+                                    {blockchain?.walletAddress && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopy(blockchain.walletAddress, 'stuWallet')}
+                                        className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                        title="Copy Issuer Wallet Address"
+                                      >
+                                        {copiedKey === 'stuWallet' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain?.walletAddress}>
+                                    {blockchain?.walletAddress || '—'}
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-rose-200/80 space-y-0.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-slate-400 text-[10px] font-bold uppercase">Certificate Hash (SHA-256)</span>
+                                    {matchingCert?.certificate_hash && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopy(matchingCert.certificate_hash, 'stuCertHash')}
+                                        className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                        title="Copy SHA-256 Hash"
+                                      >
+                                        {copiedKey === 'stuCertHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={matchingCert?.certificate_hash}>
+                                    {matchingCert?.certificate_hash || '—'}
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-rose-200/80 space-y-0.5">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase block">Revocation Timestamp</span>
+                                  <div className="text-[11px] text-rose-900 font-semibold font-mono-crypto">
+                                    {formatDateTime(req.revoked_at || matchingCert?.revoked_at || blockchain?.confirmedAt)}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        if (isIssued && blockchain) {
+                          return (
+                            <div className="bg-emerald-50/70 border border-emerald-300 rounded-lg p-4 sm:p-5 space-y-3.5 shadow-xs">
+                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-emerald-200/70">
+                                <div className="flex items-center gap-3">
+                                  <div className="p-2.5 bg-emerald-600 text-white rounded shrink-0">
+                                    <Award className="w-5 h-5" />
+                                  </div>
+                                  <div>
+                                    <div className="text-xs sm:text-sm font-serif-academic font-bold text-emerald-950 flex flex-wrap items-center gap-2">
+                                      <span>Blockchain Verified Degree Credential</span>
+                                      <span className="font-mono-crypto px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-semibold">
+                                        {matchingCert?.certificate_id || certId}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-emerald-800 mt-0.5">
+                                      Officially conferred degree registered with cryptographic SHA-256 hash on CertiChain smart contract.
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <button
+                                  onClick={() => handleDownloadCertificate(matchingCert?.certificate_id || certId)}
+                                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+                                >
+                                  <Download className="w-4 h-4" />
+                                  <span>Download Official Degree PDF</span>
+                                </button>
+                              </div>
+
+                              {/* Immutable On-Chain Proof Grid */}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase block">Network & Chain ID</span>
+                                  <div className="font-semibold text-slate-800">
+                                    {blockchain.network || 'Hardhat Local'}
+                                    <span className="ml-1.5 font-mono text-[11px] text-emerald-700 font-bold">
+                                      (Chain ID: {blockchain.chainId || 31337})
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase block">Block & Confirmations</span>
+                                  <div className="font-semibold text-slate-800">
+                                    Block <span className="font-mono-crypto font-bold text-slate-900">#{blockchain.blockNumber ?? '—'}</span>
+                                    <span className="ml-1.5 text-[11px] text-emerald-700 font-semibold">
+                                      ({blockchain.confirmations || 1} {blockchain.confirmations === 1 ? 'confirmation' : 'confirmations'})
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-slate-400 text-[10px] font-bold uppercase">Transaction Hash</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopy(blockchain.transactionHash, 'stuTxHash')}
+                                      className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                      title="Copy Transaction Hash"
+                                    >
+                                      {copiedKey === 'stuTxHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
+                                  <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain.transactionHash}>
+                                    {blockchain.transactionHash}
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-slate-400 text-[10px] font-bold uppercase">Issuer Authority Wallet</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopy(blockchain.walletAddress, 'stuWallet')}
+                                      className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                      title="Copy Issuer Wallet Address"
+                                    >
+                                      {copiedKey === 'stuWallet' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
+                                  <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain.walletAddress}>
+                                    {blockchain.walletAddress}
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-slate-400 text-[10px] font-bold uppercase">Certificate Hash (SHA-256)</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopy(matchingCert?.certificate_hash, 'stuCertHash')}
+                                      className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
+                                      title="Copy SHA-256 Hash"
+                                    >
+                                      {copiedKey === 'stuCertHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
+                                  <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={matchingCert?.certificate_hash}>
+                                    {matchingCert?.certificate_hash || '—'}
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
+                                  <span className="text-slate-400 text-[10px] font-bold uppercase block">Issue & Ledger Timestamp</span>
+                                  <div className="text-[11px] text-slate-700 font-semibold font-mono-crypto">
+                                    {formatDateTime(blockchain.confirmedAt || matchingCert?.issue_date)}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="p-4 bg-amber-50/80 border border-amber-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                            <div className="flex items-center gap-3">
+                              <div className="p-2.5 bg-amber-600 text-white rounded shrink-0">
+                                <Clock className="w-5 h-5" />
+                              </div>
+                              <div>
+                                <div className="text-xs font-bold text-amber-950 flex items-center gap-2">
+                                  <span>Blockchain Registration Pending</span>
+                                  <span className="font-mono-crypto px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[11px]">
+                                    {matchingCert?.certificate_id || certId}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-amber-800 mt-0.5">
+                                  Standardized diploma PDF generated. Official download will become available once blockchain registration is confirmed on the ledger by the Registrar.
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-100/90 border border-amber-300 rounded self-start sm:self-auto shrink-0">
+                              <Clock className="w-3.5 h-3.5" />
+                              <span>Pending On-Chain Registration</span>
+                            </div>
                           </div>
                         );
                       })()}
                     </div>
-
-                    {/* Generated / Issued Certificate Section */}
-                    {(req.certificate_id || req.issued_certificate_id) && (() => {
-                      const certId = req.certificate_id || req.issued_certificate_id;
-                      const matchingCert = certificates.find(
-                        (c) => c.id === certId || c.certificate_id === certId || c.request_id === req.id
-                      );
-                      const isIssued = req.status === 'ISSUED' || matchingCert?.status === 'ISSUED';
-                      const blockchain = matchingCert?.blockchain;
-
-                      if (isIssued && blockchain) {
-                        return (
-                          <div className="bg-emerald-50/70 border border-emerald-300 rounded-lg p-4 sm:p-5 space-y-3.5 shadow-xs">
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-emerald-200/70">
-                              <div className="flex items-center gap-3">
-                                <div className="p-2.5 bg-emerald-600 text-white rounded shrink-0">
-                                  <Award className="w-5 h-5" />
-                                </div>
-                                <div>
-                                  <div className="text-xs sm:text-sm font-serif-academic font-bold text-emerald-950 flex flex-wrap items-center gap-2">
-                                    <span>Blockchain Verified Degree Credential</span>
-                                    <span className="font-mono-crypto px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-semibold">
-                                      {matchingCert?.certificate_id || certId}
-                                    </span>
-                                  </div>
-                                  <div className="text-[11px] text-emerald-800 mt-0.5">
-                                    Officially conferred degree registered with cryptographic SHA-256 hash on CertiChain smart contract.
-                                  </div>
-                                </div>
-                              </div>
-
-                              <button
-                                onClick={() => handleDownloadCertificate(matchingCert?.certificate_id || certId)}
-                                className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0"
-                              >
-                                <Download className="w-4 h-4" />
-                                <span>Download Official Degree PDF</span>
-                              </button>
-                            </div>
-
-                            {/* Immutable On-Chain Proof Grid */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
-                                <span className="text-slate-400 text-[10px] font-bold uppercase block">Network & Chain ID</span>
-                                <div className="font-semibold text-slate-800">
-                                  {blockchain.network || 'Hardhat Local'}
-                                  <span className="ml-1.5 font-mono text-[11px] text-emerald-700 font-bold">
-                                    (Chain ID: {blockchain.chainId || 31337})
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
-                                <span className="text-slate-400 text-[10px] font-bold uppercase block">Block & Confirmations</span>
-                                <div className="font-semibold text-slate-800">
-                                  Block <span className="font-mono-crypto font-bold text-slate-900">#{blockchain.blockNumber ?? '—'}</span>
-                                  <span className="ml-1.5 text-[11px] text-emerald-700 font-semibold">
-                                    ({blockchain.confirmations || 1} {blockchain.confirmations === 1 ? 'confirmation' : 'confirmations'})
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-slate-400 text-[10px] font-bold uppercase">Transaction Hash</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopy(blockchain.transactionHash, 'stuTxHash')}
-                                    className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
-                                    title="Copy Transaction Hash"
-                                  >
-                                    {copiedKey === 'stuTxHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                                  </button>
-                                </div>
-                                <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain.transactionHash}>
-                                  {blockchain.transactionHash}
-                                </div>
-                              </div>
-
-                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-slate-400 text-[10px] font-bold uppercase">Issuer Authority Wallet</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopy(blockchain.walletAddress, 'stuWallet')}
-                                    className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
-                                    title="Copy Issuer Wallet Address"
-                                  >
-                                    {copiedKey === 'stuWallet' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                                  </button>
-                                </div>
-                                <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={blockchain.walletAddress}>
-                                  {blockchain.walletAddress}
-                                </div>
-                              </div>
-
-                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-slate-400 text-[10px] font-bold uppercase">Certificate Hash (SHA-256)</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopy(matchingCert?.certificate_hash, 'stuCertHash')}
-                                    className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 cursor-pointer"
-                                    title="Copy SHA-256 Hash"
-                                  >
-                                    {copiedKey === 'stuCertHash' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                                  </button>
-                                </div>
-                                <div className="font-mono-crypto text-[11px] text-slate-800 font-medium truncate" title={matchingCert?.certificate_hash}>
-                                  {matchingCert?.certificate_hash || '—'}
-                                </div>
-                              </div>
-
-                              <div className="p-2.5 bg-white rounded border border-emerald-200/80 space-y-0.5">
-                                <span className="text-slate-400 text-[10px] font-bold uppercase block">Issue & Ledger Timestamp</span>
-                                <div className="text-[11px] text-slate-700 font-semibold font-mono-crypto">
-                                  {blockchain.confirmedAt ? new Date(blockchain.confirmedAt).toLocaleString() : (matchingCert?.issue_date ? new Date(matchingCert.issue_date).toLocaleDateString() : '—')}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="p-4 bg-amber-50/80 border border-amber-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                          <div className="flex items-center gap-3">
-                            <div className="p-2.5 bg-amber-600 text-white rounded shrink-0">
-                              <Clock className="w-5 h-5" />
-                            </div>
-                            <div>
-                              <div className="text-xs font-bold text-amber-950 flex items-center gap-2">
-                                <span>Blockchain Registration Pending</span>
-                                <span className="font-mono-crypto px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[11px]">
-                                  {matchingCert?.certificate_id || certId}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-amber-800 mt-0.5">
-                                Standardized diploma PDF generated. Official download will become available once blockchain registration is confirmed on the ledger by the Registrar.
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-100/90 border border-amber-300 rounded self-start sm:self-auto shrink-0">
-                            <Clock className="w-3.5 h-3.5" />
-                            <span>Pending On-Chain Registration</span>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

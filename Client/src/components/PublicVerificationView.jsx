@@ -489,6 +489,12 @@ export const PublicVerificationView = () => {
                     <p className="text-xs text-rose-200 mt-0.5 leading-relaxed">
                       {result.statusMessage || 'This certificate has been formally invalidated.'}
                     </p>
+                    {result.revocationReason && (
+                      <div className="mt-2.5 p-2.5 rounded bg-rose-900/60 border border-rose-700/50 text-xs">
+                        <span className="font-bold text-rose-300 block text-[10px] uppercase tracking-wider">Official Revocation Reason:</span>
+                        <p className="text-rose-100 mt-0.5 font-medium">{result.revocationReason}</p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -499,6 +505,11 @@ export const PublicVerificationView = () => {
                   <div className="font-mono-crypto text-sm sm:text-base font-bold text-rose-200 whitespace-nowrap mt-0.5">
                     {result.certificateId}
                   </div>
+                  {result.revokedAt && (
+                    <div className="text-[11px] text-rose-300/80 mt-1 whitespace-nowrap">
+                      Revoked: {new Date(result.revokedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

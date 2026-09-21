@@ -64,13 +64,16 @@ export const formatWeb3Error = (error) => {
     return err;
   }
 
-  if (rawMsg.includes('Certificate hash cannot be empty')) {
-    const err = new Error('Certificate cryptographic hash cannot be empty.');
-    err.code = 'INVALID_CERTIFICATE_HASH';
+  if (rawMsg.includes('Certificate is not active/issued')) {
+    const err = new Error(
+      'This certificate is not in active/issued status on the blockchain and cannot be revoked.'
+    );
+    err.code = 'CERTIFICATE_NOT_ISSUED';
     return err;
   }
 
   // Generic fallback preserving code where available
+
   const fallbackErr = new Error(rawMsg || 'Blockchain transaction failed.');
   fallbackErr.code = error.code || 'BLOCKCHAIN_ERROR';
   fallbackErr.details = error;
@@ -324,7 +327,88 @@ export const web3Service = {
   },
 
   /**
+   * Execute certificate revocation on-chain via MetaMask
+   * @param {string} certificateId Human-readable ID (e.g. CERT-2026-000001)
+   * @returns {Promise<{ transactionHash: string, blockNumber: number, blockHash: string, from: string, to: string, status: string, confirmations: number }>}
+   */
+  async revokeCertificate(certificateId) {
+    const correlationId = `web3-revoke-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] START revokeCertificate()`, {
+      certificateId,
+      contractAddress: CONTRACT_ADDRESS,
+      chainId: HARDHAT_CHAIN_ID,
+    });
+
+    if (!certificateId || typeof certificateId !== 'string' || !certificateId.trim()) {
+      const error = new Error('A valid, non-empty certificate ID is required for revocation.');
+      error.code = 'INVALID_CERTIFICATE_ID';
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] FAILURE - Invalid certificate ID`);
+      throw error;
+    }
+
+    // 1. Connect wallet & verify network
+    const { provider, signer, address } = await this.connectWallet();
+    await this.ensureCorrectNetwork(provider);
+
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] Wallet connected & network verified for revocation`, {
+      signerAddress: address,
+      contractAddress: CONTRACT_ADDRESS,
+    });
+
+    // 2. Initialize contract
+    const contract = this.getContract(signer);
+
+    let tx;
+    try {
+      // 3. Send revocation transaction
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}] START revocation transaction submission via MetaMask...`);
+      tx = await contract.revokeCertificate(certificateId.trim());
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] SUCCESS - Revocation transaction submitted to mempool, returned hash:`, tx.hash);
+
+      // 4. Wait for 1 confirmation
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] START tx.wait(1)...`);
+      const receipt = await tx.wait(1);
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] tx.wait(1) RESOLVED successfully:`, {
+        receiptStatus: receipt?.status,
+        receiptBlockNumber: Number(receipt?.blockNumber),
+        receiptBlockHash: receipt?.blockHash,
+        receiptFrom: receipt?.from,
+        receiptTo: receipt?.to,
+      });
+
+      if (!receipt || receipt.status === 0) {
+        const error = new Error('Revocation transaction execution was reverted on the blockchain.');
+        error.code = 'TRANSACTION_REVERTED';
+        console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] FAILURE - receipt.status is 0 / reverted`);
+        throw error;
+      }
+
+      const confirmations = typeof receipt.confirmations === 'function' ? await receipt.confirmations() : 1;
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx.hash}] SUCCESS - Revocation receipt confirmed with confirmations:`, confirmations);
+
+      return {
+        transactionHash: receipt.hash || tx.hash,
+        blockNumber: Number(receipt.blockNumber),
+        blockHash: receipt.blockHash,
+        from: receipt.from || address,
+        to: receipt.to || CONTRACT_ADDRESS,
+        status: receipt.status === 1 ? 'CONFIRMED' : 'FAILED',
+        confirmations,
+      };
+    } catch (err) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateId}][TX:${tx?.hash || 'NONE'}] FAILURE in revokeCertificate() / tx.wait:`, {
+        errorMessage: err.message,
+        errorCode: err.code,
+        errorReason: err.reason,
+        txHash: tx?.hash,
+      });
+      throw formatWeb3Error(err);
+    }
+  },
+
+  /**
    * Read-back certificate record from smart contract (read-only)
+
    * @param {string} certificateId
    * @param {ethers.Provider} [customProvider]
    */

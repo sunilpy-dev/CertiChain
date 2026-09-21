@@ -43,6 +43,14 @@ export const StatusBadge = ({ status }) => {
         </span>
       );
 
+    case 'REVOKED':
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold uppercase tracking-wider whitespace-nowrap bg-rose-100 text-rose-900 border border-rose-300">
+          <XCircle className="w-3.5 h-3.5 text-rose-700" />
+          Revoked
+        </span>
+      );
+
     case 'REJECTED':
       return (
         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold uppercase tracking-wider whitespace-nowrap bg-rose-50 text-rose-800 border border-rose-200">

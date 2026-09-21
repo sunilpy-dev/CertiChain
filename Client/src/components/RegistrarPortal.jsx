@@ -8,6 +8,7 @@ import {
   XCircle,
   AlertCircle,
   AlertTriangle,
+  ShieldAlert,
   RefreshCw,
   Search,
   Building,
@@ -47,10 +48,30 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const [unrecordedTxs, setUnrecordedTxs] = useState({});
   const [feedback, setFeedback] = useState(null);
 
+  // Phase 10: Progress Modal State (Parcel-Delivery Style)
+  const [progressModal, setProgressModal] = useState({
+    isOpen: false,
+    type: 'issuance', // 'issuance' | 'revocation'
+    title: '',
+    steps: [],
+    currentStepIndex: 0,
+    startedAt: null,
+    elapsedSeconds: 0,
+    error: null,
+    isComplete: false,
+    txHash: null,
+    confirmedAt: null,
+  });
+
   // Phase 10.0.2: Wallet Mismatch Modal State
   const [walletMismatch, setWalletMismatch] = useState(null);
 
+  // Phase 10: Revocation Modal State
+  const [revokingCert, setRevokingCert] = useState(null);
+  const [revocationReasonInput, setRevocationReasonInput] = useState('');
+
   // Student Provisioning Modal State
+
   const [showProvisionModal, setShowProvisionModal] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [provisionEmailLocal, setProvisionEmailLocal] = useState('');
@@ -67,6 +88,38 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     grade: 'First Class with Distinction',
   });
   const [provisioningLoading, setProvisioningLoading] = useState(false);
+
+  // Live timer for active Progress Modal
+  useEffect(() => {
+    let interval = null;
+    if (progressModal.isOpen && !progressModal.isComplete && !progressModal.error) {
+      interval = setInterval(() => {
+        setProgressModal((prev) => ({
+          ...prev,
+          elapsedSeconds: Math.floor((Date.now() - (prev.startedAt || Date.now())) / 1000),
+        }));
+      }, 1000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [progressModal.isOpen, progressModal.isComplete, progressModal.error]);
+
+  const formatDateTime = (dateVal) => {
+    if (!dateVal) return '—';
+    const d = new Date(dateVal);
+    if (isNaN(d.getTime())) return '—';
+    const dateStr = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+    return `${dateStr} • ${timeStr}`;
+  };
+
+  const formatElapsed = (sec) => {
+    const s = Math.max(0, sec || 0);
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m.toString().padStart(2, '0')}:${rem.toString().padStart(2, '0')}`;
+  };
 
   useEffect(() => {
     setActiveTab(currentTab);
@@ -108,7 +161,8 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       return;
     }
     const certLookupId = selectedRequest.certificate_id || selectedRequest.issued_certificate_id;
-    if (selectedRequest.status === 'ISSUED' && certLookupId) {
+    const isIssuedOrRevoked = ['ISSUED', 'REVOKED'].includes(selectedRequest.status) || selectedRequest.certificate_status === 'REVOKED';
+    if (isIssuedOrRevoked && certLookupId) {
       setCertLoading(true);
       api.getCertificateById(certLookupId)
         .then((res) => {
@@ -197,6 +251,26 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       return;
     }
 
+    const startTime = Date.now();
+    setProgressModal({
+      isOpen: true,
+      type: 'issuance',
+      title: `Registering Certificate on Blockchain`,
+      steps: [
+        { title: '1. Verifying Issuer Wallet & Account', status: 'active', desc: 'Validating institutional authority and MetaMask account match.' },
+        { title: '2. MetaMask Signature & Transaction Broadcast', status: 'pending', desc: 'Signing issueCertificate() transaction on Ethereum/Hardhat network.' },
+        { title: '3. Ledger Mining & Block Confirmation', status: 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
+        { title: '4. Authoritative Backend State Sync', status: 'pending', desc: 'Synchronizing on-chain record and updating certificate state to ISSUED.' },
+      ],
+      currentStepIndex: 0,
+      startedAt: startTime,
+      elapsedSeconds: 0,
+      error: null,
+      isComplete: false,
+      txHash: null,
+      confirmedAt: null,
+    });
+
     setActionLoading(true);
     setIssuingRequestId(request.id);
     setFeedback(null);
@@ -218,6 +292,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         // Phase 10.0.2: Institutional Issuer-Wallet Enforcement & Mismatch Pre-Check
         const registeredWallet = cert.institution_wallet;
         if (!registeredWallet) {
+          setProgressModal((prev) => ({ ...prev, isOpen: false }));
           setFeedback({
             type: 'error',
             message: 'Target institution does not have a registered authorized issuer wallet configured. Please contact the Platform Administrator.',
@@ -231,6 +306,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
           try {
             connectedAccount = await web3Service.connectWallet();
           } catch (connErr) {
+            setProgressModal((prev) => ({ ...prev, isOpen: false }));
             setFeedback({
               type: 'error',
               message: 'Please connect your MetaMask wallet to proceed with blockchain issuance.',
@@ -241,6 +317,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
 
         if (connectedAccount && registeredWallet) {
           if (connectedAccount.toLowerCase() !== registeredWallet.toLowerCase()) {
+            setProgressModal((prev) => ({ ...prev, isOpen: false }));
             setWalletMismatch({
               isOpen: true,
               registeredWallet,
@@ -254,6 +331,19 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
 
         actualCertId = cert.certificate_id;
 
+        // Step 1 Completed -> Step 2 Active
+        setProgressModal((prev) => ({
+          ...prev,
+          title: `Registering Certificate on Blockchain (${cert.certificate_id})`,
+          steps: [
+            { title: '1. Verifying Issuer Wallet & Account', status: 'completed', desc: 'Institutional authority verified.' },
+            { title: '2. MetaMask Signature & Transaction Broadcast', status: 'active', desc: 'Please confirm transaction in your MetaMask wallet extension...' },
+            { title: '3. Ledger Mining & Block Confirmation', status: 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
+            { title: '4. Authoritative Backend State Sync', status: 'pending', desc: 'Synchronizing on-chain record and updating certificate state to ISSUED.' },
+          ],
+          currentStepIndex: 1,
+        }));
+
         console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId}] Calling web3Service.issueCertificate()...`);
         // Execute on-chain issuance via MetaMask
         const txResult = await web3Service.issueCertificate(
@@ -264,6 +354,19 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId}][TX:${txResult.transactionHash}] SUCCESS from web3Service.issueCertificate():`, txResult);
 
         txHashToRecord = txResult.transactionHash;
+
+        // Step 2 & 3 Completed -> Step 4 Active
+        setProgressModal((prev) => ({
+          ...prev,
+          steps: [
+            { title: '1. Verifying Issuer Wallet & Account', status: 'completed', desc: 'Institutional authority verified.' },
+            { title: '2. MetaMask Signature & Transaction Broadcast', status: 'completed', desc: 'Transaction signed and broadcasted.' },
+            { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: `Block #${txResult.blockNumber ?? 'confirmed'} mined on ledger.` },
+            { title: '4. Authoritative Backend State Sync', status: 'active', desc: 'Updating database and generating cryptographic audit trail...' },
+          ],
+          currentStepIndex: 3,
+          txHash: txResult.transactionHash,
+        }));
 
         // Retain unrecorded transaction in local memory to allow safe retry if backend sync fails
         setUnrecordedTxs((prev) => ({
@@ -276,6 +379,17 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         }));
       } else {
         console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${actualCertId}][TX:${txHashToRecord}] Reusing previously confirmed transaction hash for backend sync retry`);
+        setProgressModal((prev) => ({
+          ...prev,
+          steps: [
+            { title: '1. Verifying Issuer Wallet & Account', status: 'completed', desc: 'Institutional authority verified.' },
+            { title: '2. MetaMask Signature & Transaction Broadcast', status: 'completed', desc: 'Reusing previously confirmed transaction hash.' },
+            { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: 'Confirmed on blockchain.' },
+            { title: '4. Authoritative Backend State Sync', status: 'active', desc: 'Retrying backend state sync...' },
+          ],
+          currentStepIndex: 3,
+          txHash: txHashToRecord,
+        }));
       }
 
       // 2. Record & verify transaction with backend
@@ -292,6 +406,20 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         return next;
       });
 
+      const finishTime = Date.now();
+      setProgressModal((prev) => ({
+        ...prev,
+        steps: [
+          { title: '1. Verifying Issuer Wallet & Account', status: 'completed', desc: 'Institutional authority verified.' },
+          { title: '2. MetaMask Signature & Transaction Broadcast', status: 'completed', desc: 'Transaction signed and broadcasted.' },
+          { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: 'Block confirmed on blockchain ledger.' },
+          { title: '4. Authoritative Backend State Sync', status: 'completed', desc: 'Certificate status officially marked ISSUED with cryptographic proof.' },
+        ],
+        currentStepIndex: 4,
+        isComplete: true,
+        confirmedAt: finishTime,
+      }));
+
       setFeedback({
         type: 'success',
         message: `Certificate (${actualCertId || certLookupId}) successfully issued and recorded on the blockchain! (Tx: ${txHashToRecord.slice(0, 10)}...)`,
@@ -307,16 +435,22 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         wasRecordedCalled: Boolean(txHashToRecord),
       });
 
+      const formatted = formatWeb3Error(err);
+      const errMsg = formatted.message || err.message || 'Blockchain transaction failed.';
+      setProgressModal((prev) => ({
+        ...prev,
+        error: errMsg,
+      }));
+
       if (txHashToRecord) {
         setFeedback({
           type: 'error',
           message: `Blockchain transaction confirmed on-chain (Tx: ${txHashToRecord.slice(0, 10)}...), but backend recording failed: ${err.message}. Click "Sync Blockchain State" to retry without creating another transaction.`,
         });
       } else {
-        const formatted = formatWeb3Error(err);
         setFeedback({
           type: 'error',
-          message: formatted.message || 'Blockchain transaction failed.',
+          message: errMsg,
         });
       }
     } finally {
@@ -343,6 +477,175 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       fetchData();
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleInitiateRevoke = (request) => {
+    setRevokingCert(request);
+    setRevocationReasonInput('');
+  };
+
+  const handleExecuteRevocation = async (e) => {
+    e.preventDefault();
+    if (!revokingCert) return;
+    const trimmedReason = revocationReasonInput.trim();
+    if (trimmedReason.length < 10) {
+      setFeedback({
+        type: 'error',
+        message: 'A detailed revocation reason (minimum 10 characters) is strictly required for legal and audit compliance.',
+      });
+      return;
+    }
+
+    const certLookupId = revokingCert.certificate_id || revokingCert.issued_certificate_id;
+    if (!certLookupId) {
+      setFeedback({
+        type: 'error',
+        message: 'No certificate identifier found for this credential.',
+      });
+      return;
+    }
+
+    const startTime = Date.now();
+    setProgressModal({
+      isOpen: true,
+      type: 'revocation',
+      title: `Revoking Certificate on Blockchain (${certLookupId})`,
+      steps: [
+        { title: '1. Validating Revocation Request & Issuer Wallet', status: 'active', desc: 'Validating required reason and institutional authority.' },
+        { title: '2. MetaMask Signature & Revocation Broadcast', status: 'pending', desc: 'Signing revokeCertificate() transaction on Ethereum/Hardhat network.' },
+        { title: '3. Ledger Mining & Block Confirmation', status: 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
+        { title: '4. Authoritative Revocation Recording', status: 'pending', desc: 'Recording revocation reason off-chain and updating state to REVOKED.' },
+      ],
+      currentStepIndex: 0,
+      startedAt: startTime,
+      elapsedSeconds: 0,
+      error: null,
+      isComplete: false,
+      txHash: null,
+      confirmedAt: null,
+    });
+
+    setActionLoading(true);
+    setFeedback(null);
+
+    try {
+      // 1. Fetch certificate details to get authoritative institutional wallet
+      const certRes = await api.getCertificateById(certLookupId);
+      const cert = certRes?.certificate;
+      if (!cert || !cert.certificate_id) {
+        throw new Error('Authoritative certificate record not found.');
+      }
+
+      const registeredWallet = cert.institution_wallet;
+      if (!registeredWallet) {
+        setProgressModal((prev) => ({ ...prev, isOpen: false }));
+        setFeedback({
+          type: 'error',
+          message: 'Target institution does not have an authorized issuer wallet configured.',
+        });
+        return;
+      }
+
+      // 2. Pre-check currently connected MetaMask account before initiating gas transaction
+      let connectedAccount = await web3Service.getConnectedAccount();
+      if (!connectedAccount) {
+        try {
+          connectedAccount = await web3Service.connectWallet();
+        } catch (connErr) {
+          setProgressModal((prev) => ({ ...prev, isOpen: false }));
+          setFeedback({
+            type: 'error',
+            message: 'Please connect your MetaMask wallet to proceed with blockchain revocation.',
+          });
+          return;
+        }
+      }
+
+      if (connectedAccount && registeredWallet) {
+        if (connectedAccount.toLowerCase() !== registeredWallet.toLowerCase()) {
+          setProgressModal((prev) => ({ ...prev, isOpen: false }));
+          setWalletMismatch({
+            isOpen: true,
+            registeredWallet,
+            connectedWallet: connectedAccount,
+            certId: cert.certificate_id,
+            requestId: revokingCert.id,
+          });
+          return;
+        }
+      }
+
+      // Step 1 Completed -> Step 2 Active
+      setProgressModal((prev) => ({
+        ...prev,
+        steps: [
+          { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
+          { title: '2. MetaMask Signature & Revocation Broadcast', status: 'active', desc: 'Please confirm revocation transaction in MetaMask...' },
+          { title: '3. Ledger Mining & Block Confirmation', status: 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
+          { title: '4. Authoritative Revocation Recording', status: 'pending', desc: 'Recording revocation reason off-chain and updating state to REVOKED.' },
+        ],
+        currentStepIndex: 1,
+      }));
+
+      // 3. Execute on-chain revocation via MetaMask
+      const txResult = await web3Service.revokeCertificate(cert.certificate_id);
+
+      // Step 2 & 3 Completed -> Step 4 Active
+      setProgressModal((prev) => ({
+        ...prev,
+        steps: [
+          { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
+          { title: '2. MetaMask Signature & Revocation Broadcast', status: 'completed', desc: 'Transaction signed and broadcasted.' },
+          { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: `Block #${txResult.blockNumber ?? 'confirmed'} mined on ledger.` },
+          { title: '4. Authoritative Revocation Recording', status: 'active', desc: 'Recording revocation reason off-chain and updating state to REVOKED...' },
+        ],
+        currentStepIndex: 3,
+        txHash: txResult.transactionHash,
+      }));
+
+      // 4. Record & verify revocation transaction with backend
+      await api.recordRevocationTransaction(cert.certificate_id, {
+        transactionHash: txResult.transactionHash,
+        revocationReason: trimmedReason,
+      });
+
+      const finishTime = Date.now();
+      setProgressModal((prev) => ({
+        ...prev,
+        steps: [
+          { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
+          { title: '2. MetaMask Signature & Revocation Broadcast', status: 'completed', desc: 'Transaction signed and broadcasted.' },
+          { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: 'Block confirmed on blockchain ledger.' },
+          { title: '4. Authoritative Revocation Recording', status: 'completed', desc: 'Certificate permanently marked REVOKED with audit log entry.' },
+        ],
+        currentStepIndex: 4,
+        isComplete: true,
+        confirmedAt: finishTime,
+      }));
+
+      setFeedback({
+        type: 'success',
+        message: `Certificate (${cert.certificate_id}) has been permanently REVOKED on the blockchain and audit ledger. (Tx: ${txResult.transactionHash.slice(0, 10)}...)`,
+      });
+
+      setRevokingCert(null);
+      setRevocationReasonInput('');
+      setSelectedRequest(null);
+      await fetchData();
+    } catch (err) {
+      const formatted = formatWeb3Error(err);
+      const errMsg = formatted.message || err.message || 'Blockchain revocation failed.';
+      setProgressModal((prev) => ({
+        ...prev,
+        error: errMsg,
+      }));
+      setFeedback({
+        type: 'error',
+        message: errMsg,
+      });
     } finally {
       setActionLoading(false);
     }
@@ -400,8 +703,23 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     }
   };
 
+  const awaitingApprovalCount = requests.filter((r) => r.status === 'DEPARTMENT_VERIFIED').length;
+  const approvedCount = requests.filter((r) => r.status === 'APPROVED').length;
+  const issuedCount = requests.filter((r) => r.status === 'ISSUED' && r.certificate_status !== 'REVOKED').length;
+  const revokedCount = requests.filter((r) => r.status === 'REVOKED' || r.certificate_status === 'REVOKED').length;
+
   const filteredRequests = requests.filter((req) => {
-    const matchesStatus = statusFilter === 'ALL' || req.status === statusFilter;
+    const isRevoked = req.status === 'REVOKED' || req.certificate_status === 'REVOKED';
+    let matchesStatus = false;
+    if (statusFilter === 'ALL') {
+      matchesStatus = true;
+    } else if (statusFilter === 'REVOKED') {
+      matchesStatus = isRevoked;
+    } else if (statusFilter === 'ISSUED') {
+      matchesStatus = req.status === 'ISSUED' && !isRevoked;
+    } else {
+      matchesStatus = req.status === statusFilter && !isRevoked;
+    }
     const matchesSearch =
       !searchQuery ||
       req.student_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -426,10 +744,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       sCourse.toLowerCase().includes(searchQuery.toLowerCase())
     );
   });
-
-  const awaitingApprovalCount = requests.filter((r) => r.status === 'DEPARTMENT_VERIFIED').length;
-  const approvedCount = requests.filter((r) => r.status === 'APPROVED').length;
-  const issuedCount = requests.filter((r) => r.status === 'ISSUED').length;
 
   return (
     <div className="space-y-6">
@@ -749,6 +1063,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 { id: 'DEPARTMENT_VERIFIED', label: `Awaiting Approval (${awaitingApprovalCount})` },
                 { id: 'APPROVED', label: `Approved (${approvedCount})` },
                 { id: 'ISSUED', label: `Issued (${issuedCount})` },
+                { id: 'REVOKED', label: `Revoked (${revokedCount})` },
                 { id: 'PENDING_VERIFICATION', label: 'Pending Dept' },
                 { id: 'REJECTED', label: 'Rejected' },
               ].map((tab) => (
@@ -781,6 +1096,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 <option value="DEPARTMENT_VERIFIED">Awaiting Approval ({awaitingApprovalCount})</option>
                 <option value="APPROVED">Approved ({approvedCount})</option>
                 <option value="ISSUED">Issued ({issuedCount})</option>
+                <option value="REVOKED">Revoked ({revokedCount})</option>
                 <option value="PENDING_VERIFICATION">Pending Dept Review</option>
                 <option value="REJECTED">Rejected</option>
               </select>
@@ -829,81 +1145,134 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {filteredRequests.map((req) => (
-                        <tr key={req.id} className="hover:bg-slate-50/75 transition-colors">
-                          <td className="p-4">
-                            <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
-                            <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
-                              {req.roll_number}
-                            </div>
-                          </td>
+                      {filteredRequests.map((req) => {
+                        const isRevoked = req.status === 'REVOKED' || req.certificate_status === 'REVOKED';
 
-                          <td className="p-4">
-                            <div className="text-slate-800 font-semibold">{req.course}</div>
-                            <div className="text-[11px] text-slate-500">{req.department_name}</div>
-                          </td>
-
-                          <td className="p-4">
-                            <div className="font-extrabold text-slate-900">{req.cgpa} CGPA</div>
-                            {req.grade && (
-                              <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
-                                {req.grade}
+                        return (
+                          <tr key={req.id} className="hover:bg-slate-50/75 transition-colors">
+                            <td className="p-4">
+                              <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
+                              <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                                {req.roll_number}
                               </div>
-                            )}
-                          </td>
+                            </td>
 
-                          <td className="p-4">
-                            {req.verified_at ? (
-                              <div className="text-emerald-800 flex items-center gap-1.5 font-semibold text-xs">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Dept Verified ({new Date(req.verified_at).toLocaleDateString()})</span>
-                              </div>
-                            ) : (
-                              <div className="text-slate-400 text-xs">Pending Dept Review</div>
-                            )}
-                          </td>
+                            <td className="p-4">
+                              <div className="text-slate-800 font-semibold">{req.course}</div>
+                              <div className="text-[11px] text-slate-500">{req.department_name}</div>
+                            </td>
 
-                          <td className="p-4">
-                            <StatusBadge status={req.status} />
-                          </td>
+                            <td className="p-4">
+                              <div className="font-extrabold text-slate-900">{req.cgpa} CGPA</div>
+                              {req.grade && (
+                                <div className="text-[10px] text-amber-800 font-bold uppercase mt-0.5">
+                                  {req.grade}
+                                </div>
+                              )}
+                            </td>
 
-                          <td className="p-4 text-right">
-                            {req.status === 'DEPARTMENT_VERIFIED' ? (
-                              <div className="flex items-center justify-end gap-2">
+                            <td className="p-4">
+                              {req.verified_at ? (
+                                <div className="text-emerald-800 flex items-center gap-1.5 font-semibold text-xs">
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                  <span>Dept Verified ({formatDateTime(req.verified_at)})</span>
+                                </div>
+                              ) : (
+                                <div className="text-slate-400 text-xs">Pending Dept Review</div>
+                              )}
+                            </td>
+
+                            <td className="p-4">
+                              <StatusBadge status={isRevoked ? 'REVOKED' : req.status} />
+                            </td>
+
+                            <td className="p-4 text-right">
+                              {isRevoked ? (
                                 <button
                                   onClick={() => setSelectedRequest(req)}
                                   className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
                                 >
                                   View Details
                                 </button>
-                                <button
-                                  onClick={() => handleApprove(req.id)}
-                                  disabled={actionLoading}
-                                  className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                                >
-                                  Approve
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setRejectingRequest(req);
-                                    setRejectionReason('');
-                                  }}
-                                  disabled={actionLoading}
-                                  className="px-3.5 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
-                                >
-                                  Reject
-                                </button>
-                              </div>
-                            ) : req.status === 'APPROVED' ? (
-                              <div className="flex items-center justify-end gap-2">
-                                <button
-                                  onClick={() => setSelectedRequest(req)}
-                                  className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
-                                >
-                                  View Details
-                                </button>
-                                {req.certificate_id || req.issued_certificate_id ? (
-                                  <>
+                              ) : req.status === 'DEPARTMENT_VERIFIED' ? (
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    onClick={() => setSelectedRequest(req)}
+                                    className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                  >
+                                    View Details
+                                  </button>
+                                  <button
+                                    onClick={() => handleApprove(req.id)}
+                                    disabled={actionLoading}
+                                    className="px-3.5 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setRejectingRequest(req);
+                                      setRejectionReason('');
+                                    }}
+                                    disabled={actionLoading}
+                                    className="px-3.5 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : req.status === 'APPROVED' ? (
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    onClick={() => setSelectedRequest(req)}
+                                    className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                  >
+                                    View Details
+                                  </button>
+                                  {req.certificate_id || req.issued_certificate_id ? (
+                                    <>
+                                      <button
+                                        onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                        title="Download Generated Certificate PDF"
+                                      >
+                                        <Download className="w-3.5 h-3.5" />
+                                        <span>Download PDF</span>
+                                      </button>
+                                      <button
+                                        onClick={() => handleRegisterBlockchain(req)}
+                                        disabled={actionLoading}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-purple-700 hover:bg-purple-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                        title={unrecordedTxs[req.id] ? "Sync Confirmed Transaction with Backend" : "Register Certificate on Blockchain"}
+                                      >
+                                        {issuingRequestId === req.id ? (
+                                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                          <Link2 className="w-3.5 h-3.5 text-purple-200" />
+                                        )}
+                                        <span>{issuingRequestId === req.id ? (unrecordedTxs[req.id] ? 'Syncing...' : 'Registering...') : (unrecordedTxs[req.id] ? 'Sync Blockchain State' : 'Register on Blockchain')}</span>
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      onClick={() => handleGenerateCertificate(req.id)}
+                                      disabled={actionLoading}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                      title="Generate Official Diploma PDF"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                                      <span>Generate PDF</span>
+                                    </button>
+                                  )}
+                                </div>
+                              ) : req.status === 'ISSUED' ? (
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    onClick={() => setSelectedRequest(req)}
+                                    className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                  >
+                                    View Details
+                                  </button>
+                                  {req.certificate_id || req.issued_certificate_id ? (
                                     <button
                                       onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
                                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
@@ -912,143 +1281,163 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                       <Download className="w-3.5 h-3.5" />
                                       <span>Download PDF</span>
                                     </button>
-                                    <button
-                                      onClick={() => handleRegisterBlockchain(req)}
-                                      disabled={actionLoading}
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded font-bold text-xs text-white bg-purple-700 hover:bg-purple-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                                      title={unrecordedTxs[req.id] ? "Sync Confirmed Transaction with Backend" : "Register Certificate on Blockchain"}
-                                    >
-                                      {issuingRequestId === req.id ? (
-                                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                      ) : (
-                                        <Link2 className="w-3.5 h-3.5 text-purple-200" />
-                                      )}
-                                      <span>{issuingRequestId === req.id ? (unrecordedTxs[req.id] ? 'Syncing...' : 'Registering...') : (unrecordedTxs[req.id] ? 'Sync Blockchain State' : 'Register on Blockchain')}</span>
-                                    </button>
-                                  </>
-                                ) : (
+                                  ) : null}
                                   <button
-                                    onClick={() => handleGenerateCertificate(req.id)}
+                                    onClick={() => handleInitiateRevoke(req)}
                                     disabled={actionLoading}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                                    title="Generate Official Diploma PDF"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+                                    title="Revoke Certificate on Blockchain"
                                   >
-                                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                                    <span>Generate PDF</span>
+                                    <ShieldAlert className="w-3.5 h-3.5" />
+                                    <span>Revoke</span>
                                   </button>
-                                )}
-                              </div>
-                            ) : req.status === 'ISSUED' ? (
-                              <div className="flex items-center justify-end gap-2">
+                                </div>
+                              ) : (
                                 <button
                                   onClick={() => setSelectedRequest(req)}
-                                  className="px-3 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
                                 >
                                   View Details
                                 </button>
-                                {req.certificate_id || req.issued_certificate_id ? (
-                                  <button
-                                    onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
-                                    title="Download Generated Certificate PDF"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>Download PDF</span>
-                                  </button>
-                                ) : null}
-                              </div>
-                            ) : (
-                              <button
-                                onClick={() => setSelectedRequest(req)}
-                                className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
-                              >
-                                View Details
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
                 {/* Mobile Card Layout (Visible only on mobile <768px) */}
                 <div className="md:hidden divide-y divide-slate-200">
-                  {filteredRequests.map((req) => (
-                    <div key={req.id} className="p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
-                          <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
-                            {req.roll_number}
+                  {filteredRequests.map((req) => {
+                    const isRevoked = req.status === 'REVOKED' || req.certificate_status === 'REVOKED';
+
+                    return (
+                      <div key={req.id} className="p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-slate-900 text-sm">{req.student_name}</div>
+                            <div className="font-mono-crypto text-xs text-[#0B192C] font-semibold mt-0.5">
+                              {req.roll_number}
+                            </div>
+                          </div>
+                          <StatusBadge status={isRevoked ? 'REVOKED' : req.status} />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
+                          <div>
+                            <span className="text-slate-400 text-[10px] font-bold block">Program</span>
+                            <span className="text-slate-800 font-semibold truncate block">{req.course}</span>
+                            <span className="text-slate-500 text-[10px] truncate block">{req.department_name}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 text-[10px] font-bold block">Academic Evaluation</span>
+                            <span className="font-bold text-slate-900">{req.cgpa} CGPA {req.grade && `(${req.grade})`}</span>
+                            <span className="text-emerald-700 text-[10px] font-semibold block mt-0.5">
+                              {req.verified_at ? `Verified ${formatDateTime(req.verified_at)}` : 'Pending Dept'}
+                            </span>
                           </div>
                         </div>
-                        <StatusBadge status={req.status} />
-                      </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded border border-slate-200/80">
-                        <div>
-                          <span className="text-slate-400 text-[10px] font-bold block">Program</span>
-                          <span className="text-slate-800 font-semibold truncate block">{req.course}</span>
-                          <span className="text-slate-500 text-[10px] truncate block">{req.department_name}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 text-[10px] font-bold block">Academic Evaluation</span>
-                          <span className="font-bold text-slate-900">{req.cgpa} CGPA {req.grade && `(${req.grade})`}</span>
-                          <span className="text-emerald-700 text-[10px] font-semibold block mt-0.5">
-                            {req.verified_at ? `Verified ${new Date(req.verified_at).toLocaleDateString()}` : 'Pending Dept'}
+                        {req.request_reason && (
+                          <div className="text-xs text-slate-600 bg-white p-2 rounded border border-slate-100">
+                            <span className="text-[10px] font-bold text-slate-400 block uppercase">Student Reason:</span>
+                            <p className="line-clamp-2">{req.request_reason}</p>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                          <span className="text-[11px] text-slate-400">
+                            {formatDateTime(req.created_at)}
                           </span>
-                        </div>
-                      </div>
 
-                      {req.request_reason && (
-                        <div className="text-xs text-slate-600 bg-white p-2 rounded border border-slate-100">
-                          <span className="text-[10px] font-bold text-slate-400 block uppercase">Student Reason:</span>
-                          <p className="line-clamp-2">{req.request_reason}</p>
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                        <span className="text-[11px] text-slate-400">
-                          {new Date(req.created_at).toLocaleDateString()}
-                        </span>
-
-                        {req.status === 'DEPARTMENT_VERIFIED' ? (
-                          <div className="flex flex-wrap items-center gap-2">
+                          {isRevoked ? (
                             <button
                               onClick={() => setSelectedRequest(req)}
-                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 cursor-pointer"
                             >
                               View Details
                             </button>
-                            <button
-                              onClick={() => handleApprove(req.id)}
-                              disabled={actionLoading}
-                              className="px-3 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              onClick={() => {
-                                setRejectingRequest(req);
-                                setRejectionReason('');
-                              }}
-                              disabled={actionLoading}
-                              className="px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        ) : req.status === 'APPROVED' ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              onClick={() => setSelectedRequest(req)}
-                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
-                            >
-                              View Details
-                            </button>
-                            {req.certificate_id || req.issued_certificate_id ? (
-                              <>
+                          ) : req.status === 'DEPARTMENT_VERIFIED' ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                onClick={() => setSelectedRequest(req)}
+                                className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                              >
+                                View Details
+                              </button>
+                              <button
+                                onClick={() => handleApprove(req.id)}
+                                disabled={actionLoading}
+                                className="px-3 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setRejectingRequest(req);
+                                  setRejectionReason('');
+                                }}
+                                disabled={actionLoading}
+                                className="px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : req.status === 'APPROVED' ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                onClick={() => setSelectedRequest(req)}
+                                className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                              >
+                                View Details
+                              </button>
+                              {req.certificate_id || req.issued_certificate_id ? (
+                                <>
+                                  <button
+                                    onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
+                                    title="Download PDF"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Download PDF</span>
+                                  </button>
+                                  <button
+                                    onClick={() => handleRegisterBlockchain(req)}
+                                    disabled={actionLoading}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-purple-700 hover:bg-purple-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                    title={unrecordedTxs[req.id] ? "Sync Confirmed Transaction with Backend" : "Register Certificate on Blockchain"}
+                                  >
+                                    {issuingRequestId === req.id ? (
+                                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Link2 className="w-3.5 h-3.5 text-purple-200" />
+                                    )}
+                                    <span>{issuingRequestId === req.id ? (unrecordedTxs[req.id] ? 'Syncing...' : 'Registering...') : (unrecordedTxs[req.id] ? 'Sync Blockchain State' : 'Register on Blockchain')}</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  onClick={() => handleGenerateCertificate(req.id)}
+                                  disabled={actionLoading}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                  title="Generate PDF"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                                  <span>Generate PDF</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : req.status === 'ISSUED' ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                onClick={() => setSelectedRequest(req)}
+                                className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                              >
+                                View Details
+                              </button>
+                              {req.certificate_id || req.issued_certificate_id ? (
                                 <button
                                   onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
@@ -1057,62 +1446,29 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                                   <Download className="w-3.5 h-3.5" />
                                   <span>Download PDF</span>
                                 </button>
-                                <button
-                                  onClick={() => handleRegisterBlockchain(req)}
-                                  disabled={actionLoading}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-purple-700 hover:bg-purple-800 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                                  title={unrecordedTxs[req.id] ? "Sync Confirmed Transaction with Backend" : "Register Certificate on Blockchain"}
-                                >
-                                  {issuingRequestId === req.id ? (
-                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <Link2 className="w-3.5 h-3.5 text-purple-200" />
-                                  )}
-                                  <span>{issuingRequestId === req.id ? (unrecordedTxs[req.id] ? 'Syncing...' : 'Registering...') : (unrecordedTxs[req.id] ? 'Sync Blockchain State' : 'Register on Blockchain')}</span>
-                                </button>
-                              </>
-                            ) : (
+                              ) : null}
                               <button
-                                onClick={() => handleGenerateCertificate(req.id)}
+                                onClick={() => handleInitiateRevoke(req)}
                                 disabled={actionLoading}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-white bg-[#0B192C] hover:bg-[#1E3E62] transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                                title="Generate PDF"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-rose-700 hover:bg-rose-50 border border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+                                title="Revoke Certificate on Blockchain"
                               >
-                                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                                <span>Generate PDF</span>
+                                <ShieldAlert className="w-3.5 h-3.5" />
+                                <span>Revoke</span>
                               </button>
-                            )}
-                          </div>
-                        ) : req.status === 'ISSUED' ? (
-                          <div className="flex flex-wrap items-center gap-2">
+                            </div>
+                          ) : (
                             <button
                               onClick={() => setSelectedRequest(req)}
-                              className="px-2.5 py-1.5 rounded font-semibold text-xs text-slate-700 hover:bg-slate-100 border border-slate-300 transition-colors cursor-pointer"
+                              className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
                             >
                               View Details
                             </button>
-                            {req.certificate_id || req.issued_certificate_id ? (
-                              <button
-                                onClick={() => handleDownloadCertificate(req.certificate_id || req.issued_certificate_id, req.roll_number)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
-                                title="Download PDF"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>Download PDF</span>
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setSelectedRequest(req)}
-                            className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
-                          >
-                            View Details
-                          </button>
-                        )}
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -1461,12 +1817,35 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 </div>
               )}
 
-              {/* Blockchain Verification & On-Chain Proof (Visible when ISSUED) */}
-              {selectedRequest.status === 'ISSUED' && (
+              {/* Candidate Revocation Alert Banner (Visible when REVOKED) */}
+              {(selectedRequest.status === 'REVOKED' || selectedRequest.certificate_status === 'REVOKED' || certDetails?.status === 'REVOKED') && (
+                <div className="p-4 bg-rose-50 rounded-lg border-2 border-rose-300 text-rose-950 space-y-2">
+                  <div className="flex items-center gap-2 text-rose-700 font-bold text-xs uppercase tracking-wider">
+                    <ShieldAlert className="w-4 h-4" />
+                    <span>Certificate Permanently Revoked</span>
+                  </div>
+                  <div className="text-xs space-y-1">
+                    <p className="font-semibold text-rose-900">
+                      Reason: <span className="font-normal">{certDetails?.revocation_reason || selectedRequest.revocation_reason || 'Administrative revocation by institutional registrar.'}</span>
+                    </p>
+                    {(certDetails?.revoked_at || selectedRequest.revoked_at) && (
+                      <p className="text-[11px] text-rose-700 font-medium">
+                        Revocation Timestamp: {formatDateTime(certDetails?.revoked_at || selectedRequest.revoked_at)}
+                      </p>
+                    )}
+                    <p className="text-[10px] text-slate-500 pt-1">
+                      This credential has been permanently revoked on the blockchain. It remains traceable for audit purposes, but is no longer valid.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Blockchain Verification & On-Chain Proof (Visible when ISSUED or REVOKED) */}
+              {(selectedRequest.status === 'ISSUED' || selectedRequest.status === 'REVOKED' || selectedRequest.certificate_status === 'REVOKED' || certDetails?.status === 'REVOKED') && (
                 <div className="bg-purple-50/50 rounded-lg border border-purple-200 p-4 space-y-3 shadow-xs">
                   <div className="flex items-center justify-between pb-2 border-b border-purple-200/70">
                     <div className="flex items-center gap-2">
-                      <div className="p-1.5 bg-purple-100 text-purple-700 rounded">
+                      <div className={`p-1.5 rounded ${(selectedRequest.status === 'REVOKED' || selectedRequest.certificate_status === 'REVOKED' || certDetails?.status === 'REVOKED') ? 'bg-rose-100 text-rose-700' : 'bg-purple-100 text-purple-700'}`}>
                         <Link2 className="w-4 h-4" />
                       </div>
                       <div>
@@ -1478,9 +1857,15 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                         </p>
                       </div>
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Verified on Blockchain
-                    </span>
+                    {(selectedRequest.status === 'REVOKED' || selectedRequest.certificate_status === 'REVOKED' || certDetails?.status === 'REVOKED') ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-300">
+                        <ShieldAlert className="w-3 h-3 text-rose-600" /> Revoked on Blockchain
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Verified on Blockchain
+                      </span>
+                    )}
                   </div>
 
                   {certLoading ? (
@@ -1582,7 +1967,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                         <div className="sm:col-span-2 p-2.5 bg-white rounded border border-slate-200/90 flex items-center justify-between">
                           <span className="text-slate-400 text-[10px] font-bold uppercase">Confirmed On-Chain Timestamp</span>
                           <span className="text-[11px] text-slate-700 font-semibold font-mono-crypto">
-                            {new Date(certDetails.blockchain.confirmedAt).toLocaleString()}
+                            {formatDateTime(certDetails.blockchain.confirmedAt)}
                           </span>
                         </div>
                       )}
@@ -1653,7 +2038,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                     </button>
                   )}
                 </div>
-              ) : selectedRequest.status === 'ISSUED' ? (
+              ) : (selectedRequest.status === 'ISSUED' && selectedRequest.certificate_status !== 'REVOKED' && certDetails?.status !== 'REVOKED') ? (
                 <div className="flex flex-wrap gap-2">
                   {selectedRequest.certificate_id || selectedRequest.issued_certificate_id ? (
                     <button
@@ -1664,6 +2049,26 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                       <span>Download Certificate PDF</span>
                     </button>
                   ) : null}
+                  <button
+                    onClick={() => handleInitiateRevoke(selectedRequest)}
+                    disabled={actionLoading}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-300 rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Revoke Degree</span>
+                  </button>
+                </div>
+              ) : (selectedRequest.status === 'REVOKED' || selectedRequest.certificate_status === 'REVOKED' || certDetails?.status === 'REVOKED') ? (
+                <div className="flex flex-wrap gap-2">
+                  {(selectedRequest.certificate_id || selectedRequest.issued_certificate_id) && (
+                    <button
+                      onClick={() => handleDownloadCertificate(selectedRequest.certificate_id || selectedRequest.issued_certificate_id, selectedRequest.roll_number)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded shadow-xs cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download PDF (Revoked)</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div />
@@ -1786,6 +2191,301 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               >
                 Retry Verification
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Phase 10: Revocation Confirmation Modal */}
+      {revokingCert && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg border border-rose-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-rose-200">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 bg-rose-100 text-rose-800 rounded">
+                  <ShieldAlert className="w-5 h-5 text-rose-600" />
+                </div>
+                <h3 className="font-serif-academic text-base font-bold text-slate-900">
+                  Revoke Academic Credential
+                </h3>
+              </div>
+              <button
+                onClick={() => {
+                  setRevokingCert(null);
+                  setRevocationReasonInput('');
+                }}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-rose-50 rounded border border-rose-200 text-rose-950 text-xs space-y-1.5 leading-relaxed">
+              <div className="font-bold text-rose-800 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>PERMANENT & IRREVERSIBLE ON-CHAIN ACTION</span>
+              </div>
+              <p>
+                Revoking this certificate executes an on-chain transaction calling <code className="bg-rose-100 px-1 py-0.5 rounded font-mono text-[11px]">revokeCertificate()</code> on the CertiChain smart contract. The certificate status will permanently change to <strong>REVOKED</strong> on the blockchain and public verification portal.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 p-3 rounded border border-slate-200 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Candidate:</span>
+                <span className="font-bold text-slate-900">{revokingCert.student_name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Roll Number:</span>
+                <span className="font-mono-crypto font-bold text-[#0B192C]">{revokingCert.roll_number}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Certificate ID:</span>
+                <span className="font-mono-crypto font-bold text-purple-900">{revokingCert.certificate_id || revokingCert.issued_certificate_id}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Course:</span>
+                <span className="font-medium text-slate-800">{revokingCert.course}</span>
+              </div>
+            </div>
+
+            <form onSubmit={handleExecuteRevocation} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Revocation Reason <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  value={revocationReasonInput}
+                  onChange={(e) => setRevocationReasonInput(e.target.value)}
+                  placeholder="Provide an authoritative reason for revocation (e.g. Academic misconduct, degree re-issuance, administrative annulment)..."
+                  rows={3}
+                  required
+                  minLength={10}
+                  className="w-full p-2.5 rounded border border-slate-300 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 outline-none text-xs"
+                />
+                <span className="text-[10px] text-slate-400 block mt-1">
+                  Minimum 10 characters required for audit and legal traceability. This will be stored off-chain and displayed on public verification.
+                </span>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRevokingCert(null);
+                    setRevocationReasonInput('');
+                  }}
+                  disabled={actionLoading}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading || revocationReasonInput.trim().length < 10}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 rounded shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {actionLoading ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Signing & Revoking...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      <span>Confirm & Revoke on Blockchain</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Parcel-Delivery Style Transaction Progress Modal (Issuance / Revocation) */}
+      {progressModal?.isOpen && (
+        <div className="fixed inset-0 z-50 bg-[#0B192C]/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div className="flex items-center gap-2.5">
+                <div className={`p-2 rounded-lg ${progressModal.type === 'revocation' ? 'bg-rose-100 text-rose-700' : 'bg-purple-100 text-purple-700'}`}>
+                  {progressModal.type === 'revocation' ? <ShieldAlert className="w-5 h-5" /> : <Link2 className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h3 className="font-serif-academic text-base font-bold text-slate-900">
+                    {progressModal.title}
+                  </h3>
+                  <div className="flex items-center gap-3 text-[11px] text-slate-500 mt-0.5">
+                    <span>Started: {formatDateTime(progressModal.startedAt)}</span>
+                    <span className="inline-flex items-center gap-1 font-mono-crypto font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
+                      <Clock className="w-3 h-3 text-purple-600" />
+                      {formatElapsed(progressModal.elapsedSeconds)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              {progressModal.isComplete || progressModal.error ? (
+                <button
+                  onClick={() => setProgressModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
+                >
+                  ✕
+                </button>
+              ) : null}
+            </div>
+
+            {/* Error Display */}
+            {progressModal.error && (
+              <div className="p-3.5 bg-rose-50 rounded-lg border border-rose-200 text-rose-950 text-xs space-y-1">
+                <div className="flex items-center gap-1.5 font-bold text-rose-800">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>Transaction Error</span>
+                </div>
+                <p className="text-rose-900 leading-relaxed">{progressModal.error}</p>
+              </div>
+            )}
+
+            {/* Parcel Delivery Steps Stepper */}
+            <div className="space-y-4 py-2">
+              {progressModal.steps.map((step, idx) => {
+                const isStepCompleted = step.status === 'completed';
+                const isStepActive = step.status === 'active';
+                const isStepPending = step.status === 'pending';
+
+                return (
+                  <div key={idx} className="flex items-start gap-3 relative">
+                    {/* Stepper Vertical Connector Line */}
+                    {idx < progressModal.steps.length - 1 && (
+                      <div
+                        className={`absolute left-[15px] top-[30px] w-0.5 h-[calc(100%-8px)] ${
+                          isStepCompleted ? 'bg-emerald-500' : 'bg-slate-200'
+                        }`}
+                      />
+                    )}
+
+                    {/* Step Icon / Indicator */}
+                    <div
+                      className={`relative z-10 flex items-center justify-center w-8 h-8 rounded-full shrink-0 border-2 transition-all ${
+                        isStepCompleted
+                          ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                          : isStepActive
+                          ? progressModal.type === 'revocation'
+                            ? 'bg-rose-50 border-rose-600 text-rose-700 ring-4 ring-rose-100'
+                            : 'bg-purple-50 border-purple-600 text-purple-700 ring-4 ring-purple-100'
+                          : 'bg-slate-100 border-slate-300 text-slate-400'
+                      }`}
+                    >
+                      {isStepCompleted ? (
+                        <Check className="w-4 h-4" />
+                      ) : isStepActive ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <span className="text-xs font-bold">{idx + 1}</span>
+                      )}
+                    </div>
+
+                    {/* Step Details */}
+                    <div className="flex-1 min-w-0 pt-0.5">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`text-xs font-bold ${
+                            isStepCompleted
+                              ? 'text-emerald-900'
+                              : isStepActive
+                              ? 'text-slate-900'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {step.title}
+                        </span>
+                        <span className="text-[10px] uppercase font-semibold">
+                          {isStepCompleted && (
+                            <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                              Completed
+                            </span>
+                          )}
+                          {isStepActive && (
+                            <span className={progressModal.type === 'revocation' ? 'text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 animate-pulse' : 'text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 animate-pulse'}>
+                              In Progress
+                            </span>
+                          )}
+                          {isStepPending && (
+                            <span className="text-slate-400">Waiting</span>
+                          )}
+                        </span>
+                      </div>
+                      <p className={`text-[11px] mt-0.5 leading-relaxed ${isStepActive ? 'text-slate-700 font-medium' : 'text-slate-500'}`}>
+                        {step.desc}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Success Summary & On-Chain Confirmation */}
+            {progressModal.isComplete && (
+              <div className="p-3.5 bg-emerald-50 rounded-lg border border-emerald-200 text-emerald-950 space-y-2 text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    {progressModal.type === 'revocation' ? 'Certificate Revocation Verified & Synced!' : 'Blockchain Registration Verified & Synced!'}
+                  </span>
+                </div>
+                {progressModal.txHash && (
+                  <div className="space-y-1 pt-1">
+                    <div className="flex items-center justify-between text-[11px] text-emerald-900">
+                      <span className="font-semibold">Transaction Hash:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(progressModal.txHash, 'progressTxHash')}
+                        className="text-emerald-700 hover:text-emerald-900 p-0.5 cursor-pointer inline-flex items-center gap-1"
+                        title="Copy Tx Hash"
+                      >
+                        {copiedKey === 'progressTxHash' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span className="text-[10px] font-mono">Copy</span>
+                      </button>
+                    </div>
+                    <div className="font-mono-crypto text-[11px] text-emerald-900 font-semibold truncate bg-white/70 p-1.5 rounded border border-emerald-200" title={progressModal.txHash}>
+                      {progressModal.txHash}
+                    </div>
+                  </div>
+                )}
+                {progressModal.confirmedAt && (
+                  <div className="text-[11px] text-emerald-800 flex justify-between pt-1">
+                    <span className="font-semibold">Confirmed At:</span>
+                    <span>{formatDateTime(progressModal.confirmedAt)}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Modal Footer */}
+            <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
+              {progressModal.isComplete ? (
+                <button
+                  type="button"
+                  onClick={() => setProgressModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="px-5 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded shadow-xs cursor-pointer"
+                >
+                  Done
+                </button>
+              ) : progressModal.error ? (
+                <button
+                  type="button"
+                  onClick={() => setProgressModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              ) : (
+                <div className="text-xs text-slate-500 italic flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-purple-700" />
+                  <span>Processing transaction on blockchain... Please do not close.</span>
+                </div>
+              )}
             </div>
           </div>
         </div>

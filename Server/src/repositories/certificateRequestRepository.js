@@ -45,11 +45,17 @@ const certificateRequestRepository = {
              sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
              sp.admission_year, sp.graduation_year,
              u.full_name AS student_name, u.email AS student_email,
-             d.name AS department_name
+             d.name AS department_name,
+             c.certificate_id AS issued_certificate_id,
+             c.status AS certificate_status,
+             c.revocation_reason,
+             c.revoked_at,
+             c.issued_at
       FROM certificate_requests cr
       JOIN student_profiles sp ON cr.student_id = sp.id
       JOIN users u ON sp.user_id = u.id
       JOIN departments d ON cr.department_id = d.id
+      LEFT JOIN certificates c ON cr.certificate_id = c.id
       WHERE cr.department_id = $1
     `;
     const params = [departmentId];
@@ -69,11 +75,17 @@ const certificateRequestRepository = {
              sp.roll_number, sp.course, sp.cgpa, sp.grade, sp.institution_id,
              sp.admission_year, sp.graduation_year,
              u.full_name AS student_name, u.email AS student_email,
-             d.name AS department_name
+             d.name AS department_name,
+             c.certificate_id AS issued_certificate_id,
+             c.status AS certificate_status,
+             c.revocation_reason,
+             c.revoked_at,
+             c.issued_at
       FROM certificate_requests cr
       JOIN student_profiles sp ON cr.student_id = sp.id
       JOIN users u ON sp.user_id = u.id
       JOIN departments d ON cr.department_id = d.id
+      LEFT JOIN certificates c ON cr.certificate_id = c.id
       WHERE sp.institution_id = $1
     `;
     const params = [institutionId];

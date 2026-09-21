@@ -230,13 +230,14 @@ const certificateService = {
       }
     }
 
-    if (certificate.status === 'ISSUED') {
+    if (certificate.status === 'ISSUED' || certificate.status === 'REVOKED') {
       const txs = await blockchainTransactionRepository.findByCertificateId(certificate.id);
-      const latestConfirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && tx.tx_type === 'ISSUE') || txs?.[0];
+      const latestConfirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && (certificate.status === 'REVOKED' ? tx.tx_type === 'REVOKE' : tx.tx_type === 'ISSUE')) || txs?.[0];
 
       if (latestConfirmedTx) {
         certificate.blockchain = {
           status: latestConfirmedTx.status,
+          txType: latestConfirmedTx.tx_type,
           network: 'Hardhat Local',
           chainId: blockchainService.expectedChainId || 31337,
           contractAddress: blockchainService.contractAddress || config.blockchain.contractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
@@ -413,12 +414,13 @@ const certificateService = {
 
     const certificates = await certificateRepository.findByStudentId(studentProfile.id);
     for (const cert of certificates) {
-      if (cert.status === 'ISSUED') {
+      if (cert.status === 'ISSUED' || cert.status === 'REVOKED') {
         const txs = await blockchainTransactionRepository.findByCertificateId(cert.id);
-        const latestConfirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && tx.tx_type === 'ISSUE') || txs?.[0];
+        const latestConfirmedTx = txs?.find((tx) => tx.status === 'CONFIRMED' && (cert.status === 'REVOKED' ? tx.tx_type === 'REVOKE' : tx.tx_type === 'ISSUE')) || txs?.[0];
         if (latestConfirmedTx) {
           cert.blockchain = {
             status: latestConfirmedTx.status,
+            txType: latestConfirmedTx.tx_type,
             network: 'Hardhat Local',
             chainId: blockchainService.expectedChainId || 31337,
             contractAddress: blockchainService.contractAddress || config.blockchain.contractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
@@ -1378,6 +1380,252 @@ const certificateService = {
       client.release();
     }
   },
+
+  /**
+   * Verify and record a confirmed on-chain certificate revocation transaction
+   * @param {object} user - Authenticated user context
+   * @param {string} certificateIdentifier - Certificate ID (CERT-YYYY-NNNNNN) or UUID
+   * @param {object} payload - { transactionHash, revocationReason }
+   * @param {string} [ipAddress] - Client IP address
+   */
+  async recordRevocationTransaction(user, certificateIdentifier, payload = {}, ipAddress = null) {
+    const { transactionHash, transaction_hash, revocationReason, revocation_reason } = payload;
+    const txHash = transactionHash || transaction_hash;
+    const reason = revocationReason || revocation_reason;
+    const correlationId = `backend-revoke-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${txHash || 'NONE'}] START certificateService.recordRevocationTransaction()`, {
+      certificateIdentifier,
+      payload,
+      userId: user?.id,
+      userRole: user?.role,
+      userInstitutionId: user?.institutionId,
+      ipAddress,
+    });
+
+    // 1. Validate transaction hash
+    if (!txHash || typeof txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(txHash.trim())) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${txHash || 'NONE'}] FAILURE Invalid transaction hash validation`);
+      const error = new Error('A valid 66-character Ethereum transaction hash (0x...) is required.');
+      error.status = 400;
+      error.code = 'INVALID_TRANSACTION_HASH';
+      throw error;
+    }
+
+    // 2. Validate revocation reason (must be non-empty string of at least 10 chars)
+    if (!reason || typeof reason !== 'string' || reason.trim().length < 10) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}] FAILURE Invalid revocation reason length`);
+      const error = new Error('A valid revocation reason of at least 10 characters is required.');
+      error.status = 400;
+      error.code = 'INVALID_REVOCATION_REASON';
+      throw error;
+    }
+
+    const trimmedTxHash = txHash.trim();
+    const trimmedReason = reason.trim();
+
+    // 3. Authorization check: Only Institution Admin (Registrar) or Platform Admin
+    if (user.role !== 'INSTITUTION_ADMIN' && user.role !== 'PLATFORM_ADMIN') {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${trimmedTxHash}] FAILURE Forbidden user role: ${user.role}`);
+      const error = new Error('Only Institution Admins (Registrars) and Platform Admins can record certificate revocations.');
+      error.status = 403;
+      error.code = 'FORBIDDEN_ROLE';
+      throw error;
+    }
+
+    // 4. Resolve certificate by ID or UUID
+    let certificate = await certificateRepository.findByCertificateId(certificateIdentifier);
+    if (!certificate) {
+      certificate = await certificateRepository.findById(certificateIdentifier);
+    }
+
+    if (!certificate) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificateIdentifier}][TX:${trimmedTxHash}] FAILURE Certificate not found in database`);
+      const error = new Error('Certificate not found.');
+      error.status = 404;
+      error.code = 'CERTIFICATE_NOT_FOUND';
+      throw error;
+    }
+
+    // 5. Institution scope / tenant isolation check
+    if (user.role === 'INSTITUTION_ADMIN' && certificate.institution_id !== user.institutionId) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] FAILURE Institution mismatch (cert institution: ${certificate.institution_id}, user institution: ${user.institutionId})`);
+      const error = new Error('Access denied: Certificate does not belong to your institution.');
+      error.status = 403;
+      error.code = 'FORBIDDEN_INSTITUTION_ACCESS';
+      throw error;
+    }
+
+    // 6. Certificate status eligibility checks
+    if (certificate.status === 'REVOKED') {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}] FAILURE Certificate already revoked`);
+      const error = new Error('Certificate has already been revoked.');
+      error.status = 400;
+      error.code = 'CERTIFICATE_ALREADY_REVOKED';
+      throw error;
+    }
+
+    if (certificate.status !== 'ISSUED') {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}] FAILURE Invalid certificate status: ${certificate.status} (expected ISSUED)`);
+      const error = new Error(
+        `Cannot record blockchain revocation for certificate with status '${certificate.status}'. Expected 'ISSUED'.`
+      );
+      error.status = 400;
+      error.code = 'INVALID_CERTIFICATE_STATUS';
+      throw error;
+    }
+
+    // 7. Institution issuer wallet check
+    if (!certificate.institution_wallet || !certificate.institution_wallet.trim()) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}] FAILURE Missing institution issuer wallet`);
+      const error = new Error(
+        'The institution associated with this certificate has no configured issuer wallet. Please configure the institution issuer wallet before blockchain operations.'
+      );
+      error.status = 400;
+      error.code = 'MISSING_INSTITUTION_WALLET';
+      throw error;
+    }
+
+    // 8. Idempotency / conflict check on transaction hash
+    const existingTx = await blockchainTransactionRepository.findByTransactionHash(trimmedTxHash);
+    if (existingTx) {
+      if (existingTx.certificate_id !== certificate.id) {
+        console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] FAILURE Transaction hash already associated with different cert: ${existingTx.certificate_id}`);
+        const error = new Error('Transaction hash is already associated with a different certificate.');
+        error.status = 409;
+        error.code = 'TRANSACTION_ALREADY_EXISTS';
+        throw error;
+      }
+
+      if (existingTx.status === 'CONFIRMED' && certificate.status === 'REVOKED') {
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] IDEMPOTENT return: already CONFIRMED and REVOKED`);
+        return {
+          certificate,
+          transaction: existingTx,
+          message: 'Certificate revocation already verified and recorded.',
+        };
+      }
+    }
+
+    // 9. Independent on-chain blockchain verification
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] START blockchainService.verifyCertificateRevocation()`, {
+      transactionHash: trimmedTxHash,
+      certificateId: certificate.certificate_id,
+      allowedIssuerWallet: certificate.institution_wallet,
+    });
+
+    const verification = await blockchainService.verifyCertificateRevocation({
+      transactionHash: trimmedTxHash,
+      certificateId: certificate.certificate_id,
+      allowedIssuerWallet: certificate.institution_wallet,
+    });
+
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] SUCCESS blockchainService.verifyCertificateRevocation() result:`, {
+      receiptStatus: verification.transaction?.status,
+      blockNumber: verification.transaction?.blockNumber,
+      from: verification.transaction?.from,
+      onChainStatus: verification.onChainRecord?.status,
+      onChainRevokedAt: verification.onChainRecord?.revokedAt,
+    });
+
+    // 10. Database transaction for atomic consistency
+    console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] START DB transaction BEGIN`);
+    const client = await db.getClient();
+    try {
+      await client.query('BEGIN');
+
+      // Create blockchain_transactions record with tx_type = REVOKE
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 1: inserting blockchain_transactions record (REVOKE)`);
+      const recordedTx = await blockchainTransactionRepository.create(
+        {
+          certificate_id: certificate.id,
+          tx_type: 'REVOKE',
+          transaction_hash: verification.transaction.transactionHash,
+          wallet_address: verification.transaction.from || certificate.institution_wallet,
+          block_number: verification.transaction.blockNumber,
+          confirmations: verification.transaction.confirmations || 1,
+          status: 'CONFIRMED',
+          error_message: null,
+        },
+        client
+      );
+
+      // Update certificate status to REVOKED, store revocation_reason and revoked_at
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 2: updating certificates status to REVOKED`);
+      const revocationDate = verification.onChainRecord.revokedAt
+        ? new Date(verification.onChainRecord.revokedAt * 1000)
+        : new Date();
+
+      const updatedCertificate = await certificateRepository.updateStatus(
+        certificate.certificate_id,
+        {
+          status: 'REVOKED',
+          revoked_at: revocationDate,
+          revocation_reason: trimmedReason,
+        },
+        client
+      );
+
+      // Update linked certificate request status to REVOKED
+      if (certificate.request_id) {
+        console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 3: updating certificate_requests ${certificate.request_id} status to REVOKED`);
+        await certificateRequestRepository.updateStatus(
+          certificate.request_id,
+          {
+            status: 'REVOKED',
+          },
+          client
+        );
+      }
+
+      // Record audit event
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] DB MUTATION 4: creating audit_log entry (CERTIFICATE_REVOKED)`);
+      await auditLogRepository.create(
+        {
+          actor_user_id: user.id,
+          institution_id: certificate.institution_id,
+          action: 'CERTIFICATE_REVOKED',
+          entity_type: 'CERTIFICATE',
+          entity_id: certificate.id,
+          metadata: {
+            certificate_id: certificate.certificate_id,
+            request_id: certificate.request_id,
+            transaction_hash: verification.transaction.transactionHash,
+            revocation_reason: trimmedReason,
+            revoker_user_id: user.id,
+            revoker_role: user.role,
+            revoker_wallet: verification.transaction.from || certificate.institution_wallet,
+            block_number: verification.transaction.blockNumber,
+            block_hash: verification.transaction.blockHash,
+            revoked_at: verification.onChainRecord.revokedAt,
+          },
+          ip_address: ipAddress,
+        },
+        client
+      );
+
+      await client.query('COMMIT');
+      console.log(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] SUCCESS DB transaction COMMIT finished`);
+
+      return {
+        certificate: updatedCertificate || certificate,
+        transaction: recordedTx,
+        blockchainVerification: verification,
+        message: 'Certificate revocation verified and recorded successfully.',
+      };
+    } catch (err) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}][TX:${trimmedTxHash}] FAILURE in DB transaction, executing ROLLBACK:`, {
+        error: err.message,
+        code: err.code,
+        stack: err.stack,
+      });
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
 };
 
 module.exports = certificateService;
+
