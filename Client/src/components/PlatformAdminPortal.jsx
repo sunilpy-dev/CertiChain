@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ethers } from 'ethers';
 import { api } from '../services/api';
 import { web3Service } from '../services/web3Service';
+import { useToast } from '../context/ToastContext';
 import {
   ShieldCheck,
   Building2,
@@ -33,6 +34,12 @@ import {
 } from 'lucide-react';
 
 export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
+  const { showToast, showSuccess, showError, showWarning, showInfo } = useToast();
+  const setFeedback = (fb) => {
+    if (fb && fb.message) {
+      showToast({ type: fb.type || 'info', message: fb.message });
+    }
+  };
   const [activeTab, setActiveTab] = useState(currentTab);
   const [institutions, setInstitutions] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -41,7 +48,6 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
   const [loading, setLoading] = useState(true);
   const [userRoleFilter, setUserRoleFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [feedback, setFeedback] = useState(null);
 
   // Modal States
   const [showInstitutionModal, setShowInstitutionModal] = useState(false);
@@ -542,23 +548,6 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
           </button>
         </div>
       </div>
-
-      {feedback && (
-        <div
-          className={`p-4 rounded border text-xs flex items-start gap-2.5 shadow-xs ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
-          }`}
-        >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-          )}
-          <span className="leading-relaxed">{feedback.message}</span>
-        </div>
-      )}
 
       {/* Global Telemetry Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

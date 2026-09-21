@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { useToast } from '../context/ToastContext';
 import { StatusBadge } from './StatusBadge';
 import {
   CheckCircle2,
@@ -23,6 +24,12 @@ import {
 } from 'lucide-react';
 
 export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
+  const { showToast, showSuccess, showError, showWarning, showInfo } = useToast();
+  const setFeedback = (fb) => {
+    if (fb && fb.message) {
+      showToast({ type: fb.type || 'info', message: fb.message });
+    }
+  };
   const [activeTab, setActiveTab] = useState(currentTab);
   const [requests, setRequests] = useState([]);
   const [students, setStudents] = useState([]);
@@ -33,7 +40,6 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
   const [rejectingRequest, setRejectingRequest] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
-  const [feedback, setFeedback] = useState(null);
 
   // Student Provisioning Modal State
   const [showProvisionModal, setShowProvisionModal] = useState(false);
@@ -250,23 +256,6 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
           </button>
         </div>
       </div>
-
-      {feedback && (
-        <div
-          className={`p-4 rounded border text-xs flex items-start gap-2.5 shadow-xs ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
-          }`}
-        >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-          )}
-          <span className="leading-relaxed">{feedback.message}</span>
-        </div>
-      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

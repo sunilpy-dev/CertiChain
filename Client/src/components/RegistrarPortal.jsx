@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { web3Service, formatWeb3Error } from '../services/web3Service';
+import { useToast } from '../context/ToastContext';
 import { StatusBadge } from './StatusBadge';
 import {
   ShieldCheck,
@@ -30,6 +31,12 @@ import {
 } from 'lucide-react';
 
 export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
+  const { showToast, showSuccess, showError, showWarning, showInfo } = useToast();
+  const setFeedback = (fb) => {
+    if (fb && fb.message) {
+      showToast({ type: fb.type || 'info', message: fb.message });
+    }
+  };
   const [activeTab, setActiveTab] = useState(currentTab);
   const [requests, setRequests] = useState([]);
   const [students, setStudents] = useState([]);
@@ -46,7 +53,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   const [actionLoading, setActionLoading] = useState(false);
   const [issuingRequestId, setIssuingRequestId] = useState(null);
   const [unrecordedTxs, setUnrecordedTxs] = useState({});
-  const [feedback, setFeedback] = useState(null);
+  const [unrecordedRevocations, setUnrecordedRevocations] = useState({});
 
   // Phase 10: Progress Modal State (Parcel-Delivery Style)
   const [progressModal, setProgressModal] = useState({
@@ -436,23 +443,45 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       });
 
       const formatted = formatWeb3Error(err);
-      const errMsg = formatted.message || err.message || 'Blockchain transaction failed.';
-      setProgressModal((prev) => ({
-        ...prev,
-        error: errMsg,
-      }));
+      const isBackendSync = Boolean(txHashToRecord);
+      const errorObj = {
+        code: isBackendSync ? 'BACKEND_SYNC_FAILED' : formatted.code || 'TRANSACTION_FAILED',
+        title: isBackendSync
+          ? 'Blockchain transaction confirmed, but final certificate synchronization failed.'
+          : formatted.title || 'Transaction Error',
+        message: isBackendSync
+          ? `Blockchain transaction confirmed on-chain (Tx: ${txHashToRecord.slice(0, 10)}...), but authoritative backend synchronization failed: ${err.message}`
+          : formatted.message,
+        instruction: isBackendSync
+          ? 'The transaction was mined on the ledger. Click "Sync Blockchain State" to retry without creating another transaction.'
+          : formatted.instruction,
+        txHash: txHashToRecord || null,
+      };
 
-      if (txHashToRecord) {
-        setFeedback({
-          type: 'error',
-          message: `Blockchain transaction confirmed on-chain (Tx: ${txHashToRecord.slice(0, 10)}...), but backend recording failed: ${err.message}. Click "Sync Blockchain State" to retry without creating another transaction.`,
+      setProgressModal((prev) => {
+        const updatedSteps = (prev.steps || []).map((step, idx) => {
+          if (isBackendSync) {
+            if (idx < 3) return { ...step, status: 'completed' };
+            if (idx === 3) return { ...step, status: 'failed', desc: 'Authoritative backend synchronization failed.' };
+          } else {
+            if (idx === prev.currentStepIndex) {
+              return { ...step, status: 'failed', desc: formatted.message };
+            }
+          }
+          return step;
         });
-      } else {
-        setFeedback({
-          type: 'error',
-          message: errMsg,
-        });
-      }
+
+        return {
+          ...prev,
+          steps: updatedSteps,
+          error: errorObj,
+        };
+      });
+
+      setFeedback({
+        type: 'error',
+        message: errorObj.message,
+      });
     } finally {
       setActionLoading(false);
       setIssuingRequestId(null);
@@ -488,7 +517,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   };
 
   const handleExecuteRevocation = async (e) => {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     if (!revokingCert) return;
     const trimmedReason = revocationReasonInput.trim();
     if (trimmedReason.length < 10) {
@@ -509,22 +538,25 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     }
 
     const startTime = Date.now();
+    let txHashToRecord = unrecordedRevocations[certLookupId]?.transactionHash;
+    let actualCertId = certLookupId;
+
     setProgressModal({
       isOpen: true,
       type: 'revocation',
       title: `Revoking Certificate on Blockchain (${certLookupId})`,
       steps: [
-        { title: '1. Validating Revocation Request & Issuer Wallet', status: 'active', desc: 'Validating required reason and institutional authority.' },
-        { title: '2. MetaMask Signature & Revocation Broadcast', status: 'pending', desc: 'Signing revokeCertificate() transaction on Ethereum/Hardhat network.' },
-        { title: '3. Ledger Mining & Block Confirmation', status: 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
-        { title: '4. Authoritative Revocation Recording', status: 'pending', desc: 'Recording revocation reason off-chain and updating state to REVOKED.' },
+        { title: '1. Validating Revocation Request & Issuer Wallet', status: txHashToRecord ? 'completed' : 'active', desc: 'Validating required reason and institutional authority.' },
+        { title: '2. MetaMask Signature & Revocation Broadcast', status: txHashToRecord ? 'completed' : 'pending', desc: 'Signing revokeCertificate() transaction on Ethereum/Hardhat network.' },
+        { title: '3. Ledger Mining & Block Confirmation', status: txHashToRecord ? 'completed' : 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
+        { title: '4. Authoritative Revocation Recording', status: txHashToRecord ? 'active' : 'pending', desc: 'Recording revocation reason off-chain and updating state to REVOKED.' },
       ],
-      currentStepIndex: 0,
+      currentStepIndex: txHashToRecord ? 3 : 0,
       startedAt: startTime,
       elapsedSeconds: 0,
       error: null,
       isComplete: false,
-      txHash: null,
+      txHash: txHashToRecord || null,
       confirmedAt: null,
     });
 
@@ -532,84 +564,116 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
     setFeedback(null);
 
     try {
-      // 1. Fetch certificate details to get authoritative institutional wallet
-      const certRes = await api.getCertificateById(certLookupId);
-      const cert = certRes?.certificate;
-      if (!cert || !cert.certificate_id) {
-        throw new Error('Authoritative certificate record not found.');
-      }
+      if (!txHashToRecord) {
+        // 1. Fetch certificate details to get authoritative institutional wallet
+        const certRes = await api.getCertificateById(certLookupId);
+        const cert = certRes?.certificate;
+        if (!cert || !cert.certificate_id) {
+          throw new Error('Authoritative certificate record not found.');
+        }
 
-      const registeredWallet = cert.institution_wallet;
-      if (!registeredWallet) {
-        setProgressModal((prev) => ({ ...prev, isOpen: false }));
-        setFeedback({
-          type: 'error',
-          message: 'Target institution does not have an authorized issuer wallet configured.',
-        });
-        return;
-      }
-
-      // 2. Pre-check currently connected MetaMask account before initiating gas transaction
-      let connectedAccount = await web3Service.getConnectedAccount();
-      if (!connectedAccount) {
-        try {
-          connectedAccount = await web3Service.connectWallet();
-        } catch (connErr) {
+        actualCertId = cert.certificate_id;
+        const registeredWallet = cert.institution_wallet;
+        if (!registeredWallet) {
           setProgressModal((prev) => ({ ...prev, isOpen: false }));
           setFeedback({
             type: 'error',
-            message: 'Please connect your MetaMask wallet to proceed with blockchain revocation.',
+            message: 'Target institution does not have an authorized issuer wallet configured.',
           });
           return;
         }
-      }
 
-      if (connectedAccount && registeredWallet) {
-        if (connectedAccount.toLowerCase() !== registeredWallet.toLowerCase()) {
-          setProgressModal((prev) => ({ ...prev, isOpen: false }));
-          setWalletMismatch({
-            isOpen: true,
-            registeredWallet,
-            connectedWallet: connectedAccount,
-            certId: cert.certificate_id,
-            requestId: revokingCert.id,
-          });
-          return;
+        // 2. Pre-check currently connected MetaMask account before initiating gas transaction
+        let connectedAccount = await web3Service.getConnectedAccount();
+        if (!connectedAccount) {
+          try {
+            connectedAccount = await web3Service.connectWallet();
+          } catch (connErr) {
+            setProgressModal((prev) => ({ ...prev, isOpen: false }));
+            setFeedback({
+              type: 'error',
+              message: 'Please connect your MetaMask wallet to proceed with blockchain revocation.',
+            });
+            return;
+          }
         }
+
+        if (connectedAccount && registeredWallet) {
+          if (connectedAccount.toLowerCase() !== registeredWallet.toLowerCase()) {
+            setProgressModal((prev) => ({ ...prev, isOpen: false }));
+            setWalletMismatch({
+              isOpen: true,
+              registeredWallet,
+              connectedWallet: connectedAccount,
+              certId: cert.certificate_id,
+              requestId: revokingCert.id,
+            });
+            return;
+          }
+        }
+
+        // Step 1 Completed -> Step 2 Active
+        setProgressModal((prev) => ({
+          ...prev,
+          steps: [
+            { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
+            { title: '2. MetaMask Signature & Revocation Broadcast', status: 'active', desc: 'Please confirm revocation transaction in MetaMask...' },
+            { title: '3. Ledger Mining & Block Confirmation', status: 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
+            { title: '4. Authoritative Revocation Recording', status: 'pending', desc: 'Recording revocation reason off-chain and updating state to REVOKED.' },
+          ],
+          currentStepIndex: 1,
+        }));
+
+        // 3. Execute on-chain revocation via MetaMask
+        const txResult = await web3Service.revokeCertificate(cert.certificate_id);
+        txHashToRecord = txResult.transactionHash;
+
+        // Step 2 & 3 Completed -> Step 4 Active
+        setProgressModal((prev) => ({
+          ...prev,
+          steps: [
+            { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
+            { title: '2. MetaMask Signature & Revocation Broadcast', status: 'completed', desc: 'Transaction signed and broadcasted.' },
+            { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: `Block #${txResult.blockNumber ?? 'confirmed'} mined on ledger.` },
+            { title: '4. Authoritative Revocation Recording', status: 'active', desc: 'Recording revocation reason off-chain and updating state to REVOKED...' },
+          ],
+          currentStepIndex: 3,
+          txHash: txResult.transactionHash,
+        }));
+
+        // Retain unrecorded revocation in local memory so retry doesn't double-call smart contract
+        setUnrecordedRevocations((prev) => ({
+          ...prev,
+          [certLookupId]: {
+            transactionHash: txResult.transactionHash,
+            reason: trimmedReason,
+          },
+        }));
+      } else {
+        setProgressModal((prev) => ({
+          ...prev,
+          steps: [
+            { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
+            { title: '2. MetaMask Signature & Revocation Broadcast', status: 'completed', desc: 'Reusing previously confirmed transaction hash.' },
+            { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: 'Confirmed on blockchain.' },
+            { title: '4. Authoritative Revocation Recording', status: 'active', desc: 'Retrying backend state sync...' },
+          ],
+          currentStepIndex: 3,
+          txHash: txHashToRecord,
+        }));
       }
-
-      // Step 1 Completed -> Step 2 Active
-      setProgressModal((prev) => ({
-        ...prev,
-        steps: [
-          { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
-          { title: '2. MetaMask Signature & Revocation Broadcast', status: 'active', desc: 'Please confirm revocation transaction in MetaMask...' },
-          { title: '3. Ledger Mining & Block Confirmation', status: 'pending', desc: 'Awaiting block inclusion and cryptographic receipt verification.' },
-          { title: '4. Authoritative Revocation Recording', status: 'pending', desc: 'Recording revocation reason off-chain and updating state to REVOKED.' },
-        ],
-        currentStepIndex: 1,
-      }));
-
-      // 3. Execute on-chain revocation via MetaMask
-      const txResult = await web3Service.revokeCertificate(cert.certificate_id);
-
-      // Step 2 & 3 Completed -> Step 4 Active
-      setProgressModal((prev) => ({
-        ...prev,
-        steps: [
-          { title: '1. Validating Revocation Request & Issuer Wallet', status: 'completed', desc: 'Reason and institutional authority validated.' },
-          { title: '2. MetaMask Signature & Revocation Broadcast', status: 'completed', desc: 'Transaction signed and broadcasted.' },
-          { title: '3. Ledger Mining & Block Confirmation', status: 'completed', desc: `Block #${txResult.blockNumber ?? 'confirmed'} mined on ledger.` },
-          { title: '4. Authoritative Revocation Recording', status: 'active', desc: 'Recording revocation reason off-chain and updating state to REVOKED...' },
-        ],
-        currentStepIndex: 3,
-        txHash: txResult.transactionHash,
-      }));
 
       // 4. Record & verify revocation transaction with backend
-      await api.recordRevocationTransaction(cert.certificate_id, {
-        transactionHash: txResult.transactionHash,
+      await api.recordRevocationTransaction(actualCertId || certLookupId, {
+        transactionHash: txHashToRecord,
         revocationReason: trimmedReason,
+      });
+
+      // Clear unrecorded revocation on success
+      setUnrecordedRevocations((prev) => {
+        const next = { ...prev };
+        delete next[certLookupId];
+        return next;
       });
 
       const finishTime = Date.now();
@@ -628,7 +692,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
 
       setFeedback({
         type: 'success',
-        message: `Certificate (${cert.certificate_id}) has been permanently REVOKED on the blockchain and audit ledger. (Tx: ${txResult.transactionHash.slice(0, 10)}...)`,
+        message: `Certificate (${actualCertId || certLookupId}) has been permanently REVOKED on the blockchain and audit ledger! (Tx: ${txHashToRecord.slice(0, 10)}...)`,
       });
 
       setRevokingCert(null);
@@ -637,14 +701,44 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       await fetchData();
     } catch (err) {
       const formatted = formatWeb3Error(err);
-      const errMsg = formatted.message || err.message || 'Blockchain revocation failed.';
-      setProgressModal((prev) => ({
-        ...prev,
-        error: errMsg,
-      }));
+      const isBackendSync = Boolean(txHashToRecord);
+      const errorObj = {
+        code: isBackendSync ? 'BACKEND_SYNC_FAILED' : formatted.code || 'TRANSACTION_FAILED',
+        title: isBackendSync
+          ? 'Blockchain transaction confirmed, but final certificate synchronization failed.'
+          : formatted.title || 'Transaction Error',
+        message: isBackendSync
+          ? `Blockchain transaction confirmed on-chain (Tx: ${txHashToRecord.slice(0, 10)}...), but authoritative revocation recording failed: ${err.message}`
+          : formatted.message,
+        instruction: isBackendSync
+          ? 'The revocation was mined on the blockchain. Click "Retry Revocation" to record the off-chain state without creating another transaction.'
+          : formatted.instruction,
+        txHash: txHashToRecord || null,
+      };
+
+      setProgressModal((prev) => {
+        const updatedSteps = (prev.steps || []).map((step, idx) => {
+          if (isBackendSync) {
+            if (idx < 3) return { ...step, status: 'completed' };
+            if (idx === 3) return { ...step, status: 'failed', desc: 'Authoritative revocation recording failed.' };
+          } else {
+            if (idx === prev.currentStepIndex) {
+              return { ...step, status: 'failed', desc: formatted.message };
+            }
+          }
+          return step;
+        });
+
+        return {
+          ...prev,
+          steps: updatedSteps,
+          error: errorObj,
+        };
+      });
+
       setFeedback({
         type: 'error',
-        message: errMsg,
+        message: errorObj.message,
       });
     } finally {
       setActionLoading(false);
@@ -792,23 +886,6 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
           </button>
         </div>
       </div>
-
-      {feedback && (
-        <div
-          className={`p-4 rounded border text-xs flex items-start gap-2.5 shadow-xs ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
-          }`}
-        >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-          )}
-          <span className="leading-relaxed">{feedback.message}</span>
-        </div>
-      )}
 
       {/* Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2338,12 +2415,41 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
 
             {/* Error Display */}
             {progressModal.error && (
-              <div className="p-3.5 bg-rose-50 rounded-lg border border-rose-200 text-rose-950 text-xs space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-rose-800">
+              <div className="p-4 bg-rose-50 rounded-lg border border-rose-200 text-rose-950 text-xs space-y-2.5">
+                <div className="flex items-center gap-2 font-bold text-rose-800">
                   <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>Transaction Error</span>
+                  <span className="leading-tight">
+                    {typeof progressModal.error === 'object' && progressModal.error?.title
+                      ? progressModal.error.title
+                      : 'Transaction Error'}
+                  </span>
                 </div>
-                <p className="text-rose-900 leading-relaxed">{progressModal.error}</p>
+                <p className="text-rose-900 leading-relaxed break-words text-xs">
+                  {typeof progressModal.error === 'object'
+                    ? progressModal.error.message
+                    : String(progressModal.error)}
+                </p>
+                {typeof progressModal.error === 'object' && progressModal.error?.instruction && (
+                  <div className="text-[11px] text-rose-950 font-medium bg-rose-100/70 p-2.5 rounded border border-rose-200/80 leading-relaxed break-words">
+                    <span className="font-bold">Recovery Guide: </span>
+                    {progressModal.error.instruction}
+                  </div>
+                )}
+                {typeof progressModal.error === 'object' && progressModal.error?.txHash && (
+                  <div className="pt-1 text-[11px] text-rose-900 flex items-center justify-between gap-2 border-t border-rose-200/60">
+                    <span className="font-semibold">Mined Tx:</span>
+                    <span className="font-mono-crypto font-bold truncate max-w-[240px]">
+                      {progressModal.error.txHash}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(progressModal.error.txHash, 'errTxHash')}
+                      className="text-rose-700 hover:text-rose-900 cursor-pointer font-mono font-bold text-[10px]"
+                    >
+                      {copiedKey === 'errTxHash' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2352,6 +2458,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               {progressModal.steps.map((step, idx) => {
                 const isStepCompleted = step.status === 'completed';
                 const isStepActive = step.status === 'active';
+                const isStepFailed = step.status === 'failed';
                 const isStepPending = step.status === 'pending';
 
                 return (
@@ -2370,6 +2477,8 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                       className={`relative z-10 flex items-center justify-center w-8 h-8 rounded-full shrink-0 border-2 transition-all ${
                         isStepCompleted
                           ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                          : isStepFailed
+                          ? 'bg-rose-100 border-rose-600 text-rose-700 ring-4 ring-rose-100'
                           : isStepActive
                           ? progressModal.type === 'revocation'
                             ? 'bg-rose-50 border-rose-600 text-rose-700 ring-4 ring-rose-100'
@@ -2379,6 +2488,8 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                     >
                       {isStepCompleted ? (
                         <Check className="w-4 h-4" />
+                      ) : isStepFailed ? (
+                        <XCircle className="w-4 h-4 text-rose-600" />
                       ) : isStepActive ? (
                         <RefreshCw className="w-4 h-4 animate-spin" />
                       ) : (
@@ -2393,6 +2504,8 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                           className={`text-xs font-bold ${
                             isStepCompleted
                               ? 'text-emerald-900'
+                              : isStepFailed
+                              ? 'text-rose-900'
                               : isStepActive
                               ? 'text-slate-900'
                               : 'text-slate-400'
@@ -2406,6 +2519,11 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                               Completed
                             </span>
                           )}
+                          {isStepFailed && (
+                            <span className="text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 font-semibold">
+                              Failed
+                            </span>
+                          )}
                           {isStepActive && (
                             <span className={progressModal.type === 'revocation' ? 'text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 animate-pulse' : 'text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 animate-pulse'}>
                               In Progress
@@ -2416,7 +2534,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                           )}
                         </span>
                       </div>
-                      <p className={`text-[11px] mt-0.5 leading-relaxed ${isStepActive ? 'text-slate-700 font-medium' : 'text-slate-500'}`}>
+                      <p className={`text-[11px] mt-0.5 leading-relaxed break-words ${isStepFailed ? 'text-rose-700 font-medium' : isStepActive ? 'text-slate-700 font-medium' : 'text-slate-500'}`}>
                         {step.desc}
                       </p>
                     </div>
@@ -2473,13 +2591,35 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                   Done
                 </button>
               ) : progressModal.error ? (
-                <button
-                  type="button"
-                  onClick={() => setProgressModal((prev) => ({ ...prev, isOpen: false }))}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
-                >
-                  Dismiss
-                </button>
+                <div className="flex items-center gap-2">
+                  {progressModal.type === 'revocation' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleExecuteRevocation({ preventDefault: () => {} })}
+                      className="px-4 py-2 text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 rounded shadow-xs cursor-pointer"
+                    >
+                      Retry Revocation
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const req = requests.find((r) => r.id === issuingRequestId) || selectedRequest;
+                        if (req) handleRegisterBlockchain(req);
+                      }}
+                      className="px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
+                    >
+                      Retry Issuance
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setProgressModal((prev) => ({ ...prev, isOpen: false }))}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               ) : (
                 <div className="text-xs text-slate-500 italic flex items-center gap-1.5">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-purple-700" />

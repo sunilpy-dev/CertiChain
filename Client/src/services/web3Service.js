@@ -5,77 +5,211 @@ import {
   HARDHAT_NETWORK_PARAMS,
   CONTRACT_ADDRESS,
   CERTICHAIN_ABI,
-} from '../config/blockchain';
+} from '../config/blockchain.js';
 
 /**
  * Format and normalize error objects for user-friendly UI display
+ * Converts low-level ethers/MetaMask/RPC/JSON-RPC exceptions into standardized
+ * application error categories with clean titles, human-readable messages, and recovery instructions.
  */
 export const formatWeb3Error = (error) => {
   if (!error) {
-    return new Error('An unknown Web3 error occurred.');
+    const err = new Error('An unknown Web3 error occurred.');
+    err.name = 'Web3Error';
+    err.code = 'TRANSACTION_FAILED';
+    err.title = 'Transaction Error';
+    err.instruction = 'Please verify your network connection and try again.';
+    return err;
   }
+
+  // If already normalized Web3Error, return directly
+  if (error.name === 'Web3Error' && error.code && error.title) {
+    return error;
+  }
+
+  const rawMsg = String(
+    error.reason ||
+    error.info?.error?.message ||
+    error.shortMessage ||
+    error.message ||
+    ''
+  );
+
+  const rawCode = error.code || error.info?.error?.code;
 
   // 1. User rejection / cancellation in MetaMask
   if (
-    error.code === 4001 ||
-    error.code === 'ACTION_REJECTED' ||
+    rawCode === 4001 ||
+    rawCode === 'ACTION_REJECTED' ||
     error.info?.error?.code === 4001 ||
-    error.message?.includes('user rejected') ||
-    error.message?.includes('User rejected') ||
-    error.message?.includes('ACTION_REJECTED')
+    rawMsg.includes('user rejected') ||
+    rawMsg.includes('User rejected') ||
+    rawMsg.includes('ACTION_REJECTED') ||
+    rawMsg.includes('rejected by user')
   ) {
-    const err = new Error('Transaction was rejected by the user in MetaMask.');
-    err.code = 'TRANSACTION_REJECTED';
+    const err = new Error('The blockchain transaction was cancelled in MetaMask.');
+    err.name = 'Web3Error';
+    err.code = 'USER_REJECTED_TRANSACTION';
+    err.title = 'Transaction Cancelled';
+    err.instruction = 'You can re-initiate the transaction in MetaMask whenever you are ready.';
     return err;
   }
 
   // 2. MetaMask not installed / window.ethereum missing
-  if (error.code === 'METAMASK_NOT_FOUND') {
-    return error;
-  }
-
-  // 3. Network mismatch
-  if (error.code === 'NETWORK_MISMATCH') {
-    return error;
-  }
-
-  // 4. Smart contract custom error / revert reasons
-  const rawMsg = error.reason || error.info?.error?.message || error.message || '';
-
-  if (rawMsg.includes('Certificate already exists')) {
-    const err = new Error(
-      'This certificate ID has already been registered on the blockchain.'
-    );
-    err.code = 'CERTIFICATE_ALREADY_ON_CHAIN';
+  if (rawCode === 'METAMASK_NOT_FOUND' || rawMsg.includes('MetaMask extension was not detected')) {
+    const err = new Error('MetaMask extension was not detected. Please install MetaMask to perform blockchain operations.');
+    err.name = 'Web3Error';
+    err.code = 'METAMASK_NOT_FOUND';
+    err.title = 'MetaMask Not Detected';
+    err.instruction = 'Install and enable the MetaMask browser extension, then refresh the page.';
     return err;
   }
 
+  // 3. Network mismatch
+  if (rawCode === 'NETWORK_MISMATCH' || rawMsg.includes('network mismatch') || rawMsg.includes('Chain ID')) {
+    const err = new Error(`MetaMask is connected to an unsupported network. Please switch to Hardhat Local Node (Chain ID ${HARDHAT_CHAIN_ID}).`);
+    err.name = 'Web3Error';
+    err.code = 'NETWORK_MISMATCH';
+    err.title = 'Network Mismatch';
+    err.instruction = `Switch your MetaMask active network to Hardhat Local Node (Chain ID ${HARDHAT_CHAIN_ID}, RPC: http://127.0.0.1:8545).`;
+    return err;
+  }
+
+  // 4. Institutional Wallet Mismatch
+  if (rawCode === 'WALLET_MISMATCH' || rawMsg.includes('does not match registered institutional wallet') || rawMsg.includes('institutional issuer address')) {
+    const err = new Error(error.message || 'The connected MetaMask account does not match the registered institutional issuer address.');
+    err.name = 'Web3Error';
+    err.code = 'WALLET_MISMATCH';
+    err.title = 'Institutional Wallet Mismatch';
+    err.instruction = 'Switch accounts in MetaMask to match the authorized issuer wallet configured in the Institutional Registry.';
+    return err;
+  }
+
+  // 5. Blockchain Node Offline / RPC Unreachable / "Failed to fetch" / "could not coalesce error"
+  if (
+    rawMsg.includes('Failed to fetch') ||
+    rawMsg.includes('could not coalesce error') ||
+    rawMsg.includes('fetch failed') ||
+    rawMsg.includes('ECONNREFUSED') ||
+    rawMsg.includes('ETIMEDOUT') ||
+    rawMsg.includes('net::ERR_CONNECTION_REFUSED') ||
+    rawMsg.includes('connection error') ||
+    rawMsg.includes('could not connect') ||
+    rawCode === 'SERVER_ERROR' ||
+    rawCode === 'NETWORK_ERROR' ||
+    rawCode === 'UNKNOWN_ERROR' ||
+    (rawCode === -32603 && (rawMsg.includes('Internal JSON-RPC error') || rawMsg.includes('fetch') || rawMsg.includes('chrome-extension')))
+  ) {
+    const err = new Error('CertiChain could not connect to the local blockchain network. Please start the Hardhat node and make sure MetaMask is connected to the CertiChain network.');
+    err.name = 'Web3Error';
+    err.code = 'BLOCKCHAIN_NODE_UNAVAILABLE';
+    err.title = 'Blockchain Network Offline';
+    err.instruction = 'Ensure the local Hardhat node is running (npx hardhat node) and listening on port 8545.';
+    return err;
+  }
+
+  // 6. Smart Contract Unavailable / BAD_DATA / decode errors / stale contract address
+  if (
+    rawCode === 'BAD_DATA' ||
+    rawMsg.includes('could not decode result data') ||
+    rawMsg.includes('BAD_DATA') ||
+    rawMsg.includes('missing contract code') ||
+    rawMsg.includes('missing revert data') ||
+    rawMsg.includes('UNCONFIGURED_NAME') ||
+    (rawCode === 'CALL_EXCEPTION' && (error.data === '0x' || !error.data || rawMsg.includes('value="0x"')))
+  ) {
+    const err = new Error('The configured CertiChain smart contract could not be found on the current network. The blockchain may have been restarted or the contract address may have changed.');
+    err.name = 'Web3Error';
+    err.code = 'CONTRACT_UNAVAILABLE';
+    err.title = 'Smart Contract Unavailable';
+    err.instruction = 'Deploy the CertiChain smart contract to the active blockchain or verify that the contract address is up to date.';
+    return err;
+  }
+
+  // 7. Certificate Not Found on Chain
+  if (
+    rawCode === 'CERTIFICATE_NOT_FOUND_ON_CHAIN' ||
+    rawMsg.includes('not found on chain') ||
+    rawMsg.includes('not registered on the blockchain')
+  ) {
+    const err = new Error('This certificate is not registered on the currently connected CertiChain blockchain. The blockchain may have been reset or redeployed.');
+    err.name = 'Web3Error';
+    err.code = 'CERTIFICATE_NOT_FOUND_ON_CHAIN';
+    err.title = 'Certificate Not Found On Chain';
+    err.instruction = 'Verify that the certificate was issued on this ledger instance, or re-issue it if the local network was reset.';
+    return err;
+  }
+
+  // 8. Contract Custom Reverts & Specific Business Logic Errors
   if (rawMsg.includes('Caller is not an authorized issuer')) {
-    const err = new Error(
-      'The connected MetaMask account is not authorized as an institutional certificate issuer on this contract.'
-    );
+    const err = new Error('The connected MetaMask account is not authorized as an institutional certificate issuer on this contract.');
+    err.name = 'Web3Error';
     err.code = 'UNAUTHORIZED_ISSUER_WALLET';
+    err.title = 'Unauthorized Issuer Account';
+    err.instruction = 'Ensure your institution administrator has authorized your wallet address as an issuer on this contract.';
+    return err;
+  }
+
+  if (rawMsg.includes('Certificate already exists')) {
+    const err = new Error('This certificate ID has already been registered on the blockchain.');
+    err.name = 'Web3Error';
+    err.code = 'CERTIFICATE_ALREADY_ON_CHAIN';
+    err.title = 'Certificate Already Registered';
+    err.instruction = 'Check the public verification registry to view the existing on-chain certificate record.';
+    return err;
+  }
+
+  if (rawMsg.includes('Certificate is not active/issued')) {
+    const err = new Error('This certificate is not in active/issued status on the blockchain and cannot be revoked.');
+    err.name = 'Web3Error';
+    err.code = 'CERTIFICATE_NOT_ISSUED';
+    err.title = 'Certificate Ineligible for Revocation';
+    err.instruction = 'Only active, previously issued certificates can be revoked on the blockchain ledger.';
     return err;
   }
 
   if (rawMsg.includes('Certificate ID cannot be empty')) {
     const err = new Error('Certificate identifier cannot be empty.');
+    err.name = 'Web3Error';
     err.code = 'INVALID_CERTIFICATE_ID';
+    err.title = 'Invalid Certificate Identifier';
+    err.instruction = 'Provide a valid CertiChain certificate ID.';
     return err;
   }
 
-  if (rawMsg.includes('Certificate is not active/issued')) {
-    const err = new Error(
-      'This certificate is not in active/issued status on the blockchain and cannot be revoked.'
-    );
-    err.code = 'CERTIFICATE_NOT_ISSUED';
+  // 9. On-Chain Verification Failed
+  if (rawCode === 'ONCHAIN_VERIFICATION_FAILED' || rawMsg.includes('could not verify the expected certificate state')) {
+    const err = new Error('The blockchain transaction was confirmed, but CertiChain could not verify the expected certificate state.');
+    err.name = 'Web3Error';
+    err.code = 'ONCHAIN_VERIFICATION_FAILED';
+    err.title = 'On-Chain Verification Failed';
+    err.instruction = 'Verify that the smart contract state reflects the transaction on the ledger.';
     return err;
   }
 
-  // Generic fallback preserving code where available
+  // 10. Backend Sync Failed
+  if (rawCode === 'BACKEND_SYNC_FAILED' || rawMsg.includes('final CertiChain synchronization could not be completed')) {
+    const err = new Error('The blockchain transaction was confirmed, but final CertiChain synchronization could not be completed.');
+    err.name = 'Web3Error';
+    err.code = 'BACKEND_SYNC_FAILED';
+    err.title = 'Backend State Sync Failed';
+    err.instruction = 'The transaction was mined on the ledger. Click "Sync Blockchain State" to retry synchronization without creating another transaction.';
+    return err;
+  }
 
-  const fallbackErr = new Error(rawMsg || 'Blockchain transaction failed.');
-  fallbackErr.code = error.code || 'BLOCKCHAIN_ERROR';
+  // 11. Generic Transaction / Revert Fallback
+  let sanitized = rawMsg;
+  if (sanitized.includes('chrome-extension://') || sanitized.includes('moz-extension://')) {
+    sanitized = 'The blockchain transaction failed due to a browser extension or RPC connection error.';
+  } else if (sanitized.length > 200 || sanitized.includes('\n')) {
+    sanitized = sanitized.split('\n')[0].substring(0, 180);
+  }
+
+  const fallbackErr = new Error(sanitized || 'The blockchain transaction could not be completed.');
+  fallbackErr.name = 'Web3Error';
+  fallbackErr.code = 'TRANSACTION_FAILED';
+  fallbackErr.title = 'Transaction Failed';
+  fallbackErr.instruction = 'Please check your MetaMask account balance, gas limits, and network connection, then try again.';
   fallbackErr.details = error;
   return fallbackErr;
 };

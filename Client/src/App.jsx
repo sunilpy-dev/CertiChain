@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { api, tokenStorage } from './services/api';
+import { ToastProvider } from './context/ToastContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { LoginForm } from './components/LoginForm';
@@ -400,16 +401,18 @@ function App() {
   }
 
   return (
-    <BrowserRouter>
-      <AppRoutes
-        user={user}
-        serverStatus={serverStatus}
-        onLogin={handleLogin}
-        onLogout={handleLogout}
-        authLoading={authLoading}
-        authError={authError}
-      />
-    </BrowserRouter>
+    <ToastProvider>
+      <BrowserRouter>
+        <AppRoutes
+          user={user}
+          serverStatus={serverStatus}
+          onLogin={handleLogin}
+          onLogout={handleLogout}
+          authLoading={authLoading}
+          authError={authError}
+        />
+      </BrowserRouter>
+    </ToastProvider>
   );
 }
 
