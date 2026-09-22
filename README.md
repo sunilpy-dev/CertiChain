@@ -325,15 +325,17 @@ The application will be accessible at `http://localhost:5173`.
 
 ## 9. Development Seed Accounts
 
-All default seeded development accounts use password: `Password123!`
+All default seeded development accounts use the password: `Password@123`
 
-| Role | Email Address | Assigned Scope |
-| :--- | :--- | :--- |
-| **Platform Admin** | `admin@certichain.local` | Global System Administration |
-| **Institution Admin (Registrar)** | `registrar@nit.local` | National Institute of Technology |
-| **Department Officer** | `officer.cse@nit.local` | Computer Science & Engineering (NIT) |
-| **Department Officer** | `officer.ece@nit.local` | Electronics & Communication (NIT) |
-| **Student** | `aarav.kumar@student.nit.local` | Computer Science & Engineering (NIT) |
+> **Note:** Integration tests may use separate fixture passwords (such as `Password123!`) for temporary test-created accounts; these are isolated test fixtures and are not the default seeded development credentials.
+
+| Role | Email Address | Assigned Scope | Default Password |
+| :--- | :--- | :--- | :--- |
+| **Platform Admin** | `admin@certichain.local` | Global System Administration | `Password@123` |
+| **Institution Admin (Registrar)** | `registrar@nit.local` | National Institute of Technology | `Password@123` |
+| **Department Officer** | `officer.cse@nit.local` | Computer Science & Engineering (NIT) | `Password@123` |
+| **Department Officer** | `officer.ece@nit.local` | Electronics & Communication (NIT) | `Password@123` |
+| **Student** | `aarav.kumar@student.nit.local` | Computer Science & Engineering (NIT) | `Password@123` |
 
 ---
 

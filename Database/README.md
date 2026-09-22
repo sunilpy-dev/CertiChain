@@ -49,12 +49,14 @@ psql -U postgres -d certichain -f Database/seed.sql
 
 ## Development Seed Accounts
 
-All default development seed accounts use the password: `Password123!`
+All default development seed accounts use the password: `Password@123`
 
-| Role | Email | Institution / Department |
-| :--- | :--- | :--- |
-| **Platform Admin** | `admin@certichain.local` | Platform System Administrator |
-| **Institution Admin (Registrar)** | `registrar@nit.local` | National Institute of Technology |
-| **Department Officer** | `officer.cse@nit.local` | Computer Science & Engineering (NIT) |
-| **Department Officer** | `officer.ece@nit.local` | Electronics & Communication (NIT) |
-| **Student** | `aarav.kumar@student.nit.local` | Computer Science & Engineering (NIT) |
+> **Note:** Integration tests may use separate fixture passwords (such as `Password123!`) for temporary test-created accounts; these are isolated test fixtures and are not the default seeded development credentials.
+
+| Role | Email | Institution / Department | Default Password |
+| :--- | :--- | :--- | :--- |
+| **Platform Admin** | `admin@certichain.local` | Platform System Administrator | `Password@123` |
+| **Institution Admin (Registrar)** | `registrar@nit.local` | National Institute of Technology | `Password@123` |
+| **Department Officer** | `officer.cse@nit.local` | Computer Science & Engineering (NIT) | `Password@123` |
+| **Department Officer** | `officer.ece@nit.local` | Electronics & Communication (NIT) | `Password@123` |
+| **Student** | `aarav.kumar@student.nit.local` | Computer Science & Engineering (NIT) | `Password@123` |
