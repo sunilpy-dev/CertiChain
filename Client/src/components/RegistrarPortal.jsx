@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
-import { web3Service, formatWeb3Error } from '../services/web3Service';
+import { web3Service, formatWeb3Error, safeNormalizeAddress, extractAddressString } from '../services/web3Service';
 import { useToast } from '../context/ToastContext';
 import { StatusBadge } from './StatusBadge';
 import {
@@ -367,7 +367,8 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         let connectedAccount = await web3Service.getConnectedAccount();
         if (!connectedAccount) {
           try {
-            connectedAccount = await web3Service.connectWallet();
+            const connResult = await web3Service.connectWallet();
+            connectedAccount = extractAddressString(connResult);
           } catch (connErr) {
             setProgressModal((prev) => ({ ...prev, isOpen: false }));
             setFeedback({
@@ -378,18 +379,31 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
           }
         }
 
-        if (connectedAccount && registeredWallet) {
-          if (connectedAccount.toLowerCase() !== registeredWallet.toLowerCase()) {
-            setProgressModal((prev) => ({ ...prev, isOpen: false }));
-            setWalletMismatch({
-              isOpen: true,
-              registeredWallet,
-              connectedWallet: connectedAccount,
-              certId: cert.certificate_id,
-              requestId: request.id,
-            });
-            return;
-          }
+        const safeConnected = safeNormalizeAddress(connectedAccount);
+        const safeRegistered = safeNormalizeAddress(registeredWallet);
+
+        if (safeConnected && safeRegistered && safeConnected !== safeRegistered) {
+          setProgressModal((prev) => ({ ...prev, isOpen: false }));
+          setFeedback(null);
+          setWalletMismatch({
+            isOpen: true,
+            registeredWallet,
+            connectedWallet: extractAddressString(connectedAccount) || 'Unknown Account',
+            certId: cert.certificate_id,
+            requestId: request.id,
+            originFlow: 'issuance',
+            targetRequest: request,
+          });
+          return;
+        }
+
+        if (!safeConnected) {
+          setProgressModal((prev) => ({ ...prev, isOpen: false }));
+          setFeedback({
+            type: 'error',
+            message: 'Unable to resolve connected MetaMask wallet address.',
+          });
+          return;
         }
 
         actualCertId = cert.certificate_id;
@@ -499,6 +513,20 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       });
 
       const formatted = formatWeb3Error(err);
+      if (formatted.code === 'WALLET_MISMATCH') {
+        setProgressModal((prev) => ({ ...prev, isOpen: false }));
+        setFeedback(null);
+        setWalletMismatch({
+          isOpen: true,
+          registeredWallet: registeredWallet || '',
+          connectedWallet: extractAddressString(connectedAccount) || 'Unknown Account',
+          certId: cert?.certificate_id || actualCertId,
+          requestId: request?.id,
+          originFlow: 'issuance',
+          targetRequest: request,
+        });
+        return;
+      }
       const isBackendSync = Boolean(txHashToRecord);
       const errorObj = {
         code: isBackendSync ? 'BACKEND_SYNC_FAILED' : formatted.code || 'TRANSACTION_FAILED',
@@ -568,8 +596,16 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
   };
 
   const handleInitiateRevoke = (request) => {
+    setWalletMismatch(null);
     setRevokingCert(request);
     setRevocationReasonInput('');
+  };
+
+  const handleDismissMismatch = () => {
+    setWalletMismatch(null);
+    setRevokingCert(null);
+    setRevocationReasonInput('');
+    setActionLoading(false);
   };
 
   const handleExecuteRevocation = async (e) => {
@@ -593,6 +629,9 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       return;
     }
 
+    const targetCertToRevoke = revokingCert;
+    let registeredWallet = null;
+    let connectedAccount = null;
     const startTime = Date.now();
     let txHashToRecord = unrecordedRevocations[certLookupId]?.transactionHash;
     let actualCertId = certLookupId;
@@ -629,9 +668,12 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         }
 
         actualCertId = cert.certificate_id;
-        const registeredWallet = cert.institution_wallet;
+        registeredWallet = cert.institution_wallet;
         if (!registeredWallet) {
           setProgressModal((prev) => ({ ...prev, isOpen: false }));
+          setRevokingCert(null);
+          setRevocationReasonInput('');
+          setActionLoading(false);
           setFeedback({
             type: 'error',
             message: 'Target institution does not have an authorized issuer wallet configured.',
@@ -640,12 +682,16 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
         }
 
         // 2. Pre-check currently connected MetaMask account before initiating gas transaction
-        let connectedAccount = await web3Service.getConnectedAccount();
+        connectedAccount = await web3Service.getConnectedAccount();
         if (!connectedAccount) {
           try {
-            connectedAccount = await web3Service.connectWallet();
+            const connResult = await web3Service.connectWallet();
+            connectedAccount = extractAddressString(connResult);
           } catch (connErr) {
             setProgressModal((prev) => ({ ...prev, isOpen: false }));
+            setRevokingCert(null);
+            setRevocationReasonInput('');
+            setActionLoading(false);
             setFeedback({
               type: 'error',
               message: 'Please connect your MetaMask wallet to proceed with blockchain revocation.',
@@ -654,18 +700,39 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
           }
         }
 
-        if (connectedAccount && registeredWallet) {
-          if (connectedAccount.toLowerCase() !== registeredWallet.toLowerCase()) {
-            setProgressModal((prev) => ({ ...prev, isOpen: false }));
-            setWalletMismatch({
-              isOpen: true,
-              registeredWallet,
-              connectedWallet: connectedAccount,
-              certId: cert.certificate_id,
-              requestId: revokingCert.id,
-            });
-            return;
-          }
+        const safeConnected = safeNormalizeAddress(connectedAccount);
+        const safeRegistered = safeNormalizeAddress(registeredWallet);
+
+        if (safeConnected && safeRegistered && safeConnected !== safeRegistered) {
+          // Pre-transaction verification failure: wallet mismatch
+          // Immediately stop the revocation flow, close the revoke modal, and show only mismatch modal
+          setProgressModal((prev) => ({ ...prev, isOpen: false }));
+          setRevokingCert(null);
+          setRevocationReasonInput('');
+          setActionLoading(false);
+          setFeedback(null); // Do NOT show generic error toast for expected wallet mismatch
+          setWalletMismatch({
+            isOpen: true,
+            registeredWallet,
+            connectedWallet: extractAddressString(connectedAccount) || 'Unknown Account',
+            certId: cert.certificate_id,
+            requestId: targetCertToRevoke?.id,
+            originFlow: 'revocation',
+            targetCert: targetCertToRevoke,
+          });
+          return;
+        }
+
+        if (!safeConnected) {
+          setProgressModal((prev) => ({ ...prev, isOpen: false }));
+          setRevokingCert(null);
+          setRevocationReasonInput('');
+          setActionLoading(false);
+          setFeedback({
+            type: 'error',
+            message: 'Unable to resolve connected MetaMask wallet address.',
+          });
+          return;
         }
 
         // Step 1 Completed -> Step 2 Active
@@ -757,6 +824,24 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       await fetchData();
     } catch (err) {
       const formatted = formatWeb3Error(err);
+      if (formatted.code === 'WALLET_MISMATCH') {
+        setProgressModal((prev) => ({ ...prev, isOpen: false }));
+        setRevokingCert(null);
+        setRevocationReasonInput('');
+        setActionLoading(false);
+        setFeedback(null);
+        setWalletMismatch({
+          isOpen: true,
+          registeredWallet: registeredWallet || '',
+          connectedWallet: extractAddressString(connectedAccount) || 'Unknown Account',
+          certId: actualCertId || certLookupId,
+          requestId: targetCertToRevoke?.id,
+          originFlow: 'revocation',
+          targetCert: targetCertToRevoke,
+        });
+        return;
+      }
+
       const isBackendSync = Boolean(txHashToRecord);
       const errorObj = {
         code: isBackendSync ? 'BACKEND_SYNC_FAILED' : formatted.code || 'TRANSACTION_FAILED',
@@ -2428,7 +2513,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 </h3>
               </div>
               <button
-                onClick={() => setWalletMismatch(null)}
+                onClick={handleDismissMismatch}
                 className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer p-1"
               >
                 ✕
@@ -2486,7 +2571,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
             <div className="pt-3 border-t border-slate-200 flex justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => setWalletMismatch(null)}
+                onClick={handleDismissMismatch}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded border border-slate-300 cursor-pointer"
               >
                 Dismiss
@@ -2495,17 +2580,35 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                 type="button"
                 onClick={async () => {
                   try {
-                    const acc = await web3Service.connectWallet();
-                    if (acc && acc.toLowerCase() === walletMismatch.registeredWallet.toLowerCase()) {
+                    let connectedAddr = await web3Service.getConnectedAccount();
+                    if (!connectedAddr) {
+                      const connResult = await web3Service.connectWallet();
+                      connectedAddr = extractAddressString(connResult);
+                    }
+
+                    const safeConnected = safeNormalizeAddress(connectedAddr);
+                    const safeRegistered = safeNormalizeAddress(walletMismatch?.registeredWallet);
+
+                    if (safeConnected && safeRegistered && safeConnected === safeRegistered) {
+                      const originFlow = walletMismatch?.originFlow;
+                      const targetCert = walletMismatch?.targetCert;
+                      const rawAddress = extractAddressString(connectedAddr);
+
                       setWalletMismatch(null);
                       setFeedback({
                         type: 'success',
-                        message: `MetaMask wallet verified (${acc.slice(0, 8)}...)! You can now proceed with blockchain issuance.`,
+                        message: `MetaMask wallet verified (${rawAddress.slice(0, 8)}...)! You can now proceed with ${originFlow === 'revocation' ? 'credential revocation' : 'blockchain issuance'}.`,
                       });
+
+                      if (originFlow === 'revocation' && targetCert) {
+                        setRevokingCert(targetCert);
+                        setRevocationReasonInput('');
+                      }
                     } else {
+                      const rawAddress = extractAddressString(connectedAddr);
                       setWalletMismatch((prev) => ({
                         ...prev,
-                        connectedWallet: acc || prev.connectedWallet,
+                        connectedWallet: rawAddress || (prev ? prev.connectedWallet : 'No account connected'),
                       }));
                       setFeedback({
                         type: 'error',
@@ -2513,7 +2616,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                       });
                     }
                   } catch (e) {
-                    setFeedback({ type: 'error', message: e.message || 'Failed to reconnect wallet.' });
+                    setFeedback({ type: 'error', message: e?.message || 'Failed to reconnect wallet.' });
                   }
                 }}
                 className="px-4 py-2 text-xs font-bold text-white bg-[#0B192C] hover:bg-[#1E3E62] rounded shadow-xs cursor-pointer"
@@ -2526,7 +2629,7 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
       )}
 
       {/* Phase 10: Revocation Confirmation Modal */}
-      {revokingCert && (
+      {revokingCert && !walletMismatch?.isOpen && (
         <div className="fixed inset-0 z-50 bg-[#0B192C]/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-lg border border-rose-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-rose-200">

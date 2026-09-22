@@ -8,6 +8,35 @@ import {
 } from '../config/blockchain.js';
 
 /**
+ * Safely normalize an Ethereum wallet address to lowercase string.
+ * Handles strings, objects with .address, null, undefined without throwing exceptions.
+ * @param {string | { address?: string } | any} addr
+ * @returns {string} Normalized lowercase address or empty string
+ */
+export const safeNormalizeAddress = (addr) => {
+  if (!addr) return '';
+  if (typeof addr === 'string') return addr.trim().toLowerCase();
+  if (typeof addr === 'object' && addr !== null && typeof addr.address === 'string') {
+    return addr.address.trim().toLowerCase();
+  }
+  return '';
+};
+
+/**
+ * Safely extract raw address string from a string or wallet connection result object.
+ * @param {string | { address?: string } | any} accountOrResult
+ * @returns {string} Raw address string or empty string
+ */
+export const extractAddressString = (accountOrResult) => {
+  if (!accountOrResult) return '';
+  if (typeof accountOrResult === 'string') return accountOrResult.trim();
+  if (typeof accountOrResult === 'object' && accountOrResult !== null && typeof accountOrResult.address === 'string') {
+    return accountOrResult.address.trim();
+  }
+  return '';
+};
+
+/**
  * Format and normalize error objects for user-friendly UI display
  * Converts low-level ethers/MetaMask/RPC/JSON-RPC exceptions into standardized
  * application error categories with clean titles, human-readable messages, and recovery instructions.
@@ -639,7 +668,7 @@ export const web3Service = {
         };
       }
 
-      if (connectedAccount.toLowerCase() !== expected.toLowerCase()) {
+      if (safeNormalizeAddress(connectedAccount) !== safeNormalizeAddress(expected)) {
         return {
           status: 'WALLET_MISMATCH',
           connectedAddress: connectedAccount,
