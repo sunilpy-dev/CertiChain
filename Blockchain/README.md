@@ -52,7 +52,7 @@ In a separate terminal, deploy the contract to the local network:
 ```bash
 npx hardhat run scripts/deploy.js --network localhost
 ```
-Note the deployed contract address (default: `0x5FbDB2315678afecb367f032d93F642f64180aa3`) and configure it in `Server/.env`.
+Note the deployed contract address (default: `your_deployed_contract_address`) and configure it in `Server/.env`.
 
 ---
 
