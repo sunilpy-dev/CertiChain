@@ -2,27 +2,99 @@
 
 > **Multi-Tenant Blockchain-Based Academic Certificate Issuance, Verification & Lifecycle Management Platform**
 
-CertiChain is an enterprise-grade, zero-trust academic credential platform designed to eliminate credential fraud, streamline institutional review workflows, and provide instantaneous public cryptographic verification. 
+CertiChain is a secure, decentralized academic credential management platform designed to eliminate credential fraud, streamline institutional review workflows, and provide instantaneous public cryptographic verification.
 
-By combining multi-tenant relational data models in PostgreSQL, off-chain A4 diploma generation with SHA-256 binary hashing, and an immutable Ethereum-compatible smart contract settlement layer, CertiChain ensures that degrees are tamper-evident, cryptographically verifiable, and auditable throughout their lifecycle.
-
----
-
-## Key Features & Highlights
-
-- **Multi-Tenant RBAC & Department Scoping:** Strict 4-tier role separation (`PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, `STUDENT`) with institutional and departmental data isolation.
-- **Two-Stage Academic Verification & Approval:** Department Officers verify candidate eligibility; Registrars execute institutional approval and on-chain issuance.
-- **Authoritative Academic Timeline Derivation:** Derives cohort timelines strictly from graduation year (`cohort_start_year = graduation_year - 4`) for 4-year engineering programs.
-- **Academic Record Correction Workflow:** Dedicated 3-stage correction pipeline (`PENDING_VERIFICATION` → `DEPARTMENT_VERIFIED` → `APPROVED`) with atomic PostgreSQL mutations and before/after audit trails.
-- **Replacement Certificate Lifecycle Gating:** Enforces strict sequential lifecycle (`OLD CERTIFICATE ISSUED` → `CORRECTION APPROVED` → `REPLACEMENT REQUEST` → `OLD CERTIFICATE REVOKED` → `NEW CERTIFICATE ISSUED`), preventing conflicting active certificates on-chain (`409 PREVIOUS_CERTIFICATE_REVOCATION_REQUIRED`).
-- **Cryptographic PDF Engine & Embedded Signature:** Generates high-resolution vector PDF diplomas with embedded Registrar script signatures, QR codes, and deterministic SHA-256 byte-level digests.
-- **Zero-Trust Public Verification:** Instant unauthenticated QR code / Certificate ID lookup comparing database records directly against live smart contract state via JSON-RPC.
-- **Forensic PDF Inspector:** Deep binary parser that decompresses Flate streams, resolves font `/ToUnicode` CMaps, extracts rendered text coordinates, and detects forged academic metrics.
-- **MetaMask Issuer-Wallet Safety Gating:** Cross-checks the connected browser wallet against the institution's registered issuer address before gas execution, with dedicated mismatch handling.
+By combining multi-tenant relational data models in PostgreSQL, off-chain A4 landscape diploma generation with SHA-256 binary digests, and an immutable Ethereum-compatible smart contract settlement layer, CertiChain ensures academic credentials remain tamper-evident, verifiable, and strictly auditable throughout their complete lifecycle.
 
 ---
 
-## System Architecture
+## 1. Project Overview
+
+Traditional digital academic credential verification often relies on centralized databases or manual institutional verification, making it vulnerable to record manipulation, forged PDFs, and communication latency.
+
+CertiChain addresses these challenges through a zero-trust hybrid architecture:
+- **Off-Chain Operational State:** Comprehensive relational workflows, multi-tenant RBAC, student profile management, and append-only audit logging in PostgreSQL.
+- **Cryptographic Document Fingerprinting:** Off-chain high-resolution PDF diploma generation with embedded Registrar signatures and QR codes, hashed using SHA-256 binary serialization.
+- **On-Chain Settlement & Proofs:** Immutable Ethereum smart contract (`CertiChain.sol`) registering cryptographic document digests, issuer wallet addresses, block timestamps, and lifecycle statuses (`ISSUED`, `REVOKED`).
+- **Decentralized Verification:** Instantaneous unauthenticated verification through QR code routing, Certificate ID lookups, and deep forensic PDF binary inspection.
+
+---
+
+## 2. Core Features
+
+- **Multi-Tenant RBAC & Department Scoping:** Enforces 4 distinct authenticated roles (`PLATFORM_ADMIN`, `INSTITUTION_ADMIN`, `DEPARTMENT_OFFICER`, `STUDENT`) with strict institutional and departmental data isolation.
+- **Two-Stage Academic Verification & Approval:** Department Officers evaluate and verify academic candidate eligibility; Registrars execute institutional approval and on-chain issuance.
+- **Authoritative Academic Timeline Derivation:** Automatically derives academic cohort timelines from graduation year (`cohort_start_year = graduation_year - 4`) for 4-year degree programs, preventing contradictory records.
+- **Academic Record Correction Workflow:** A dedicated 3-stage correction pipeline (`PENDING_VERIFICATION` → `DEPARTMENT_VERIFIED` → `APPROVED`) enabling verified profile updates with atomic database transactions and before/after audit trails.
+- **Replacement Certificate Lifecycle Gating:** Enforces strict sequential replacement lifecycle rules (`OLD CERTIFICATE ISSUED` → `CORRECTION APPROVED` → `REPLACEMENT REQUEST` → `OLD CERTIFICATE REVOKED` → `NEW CERTIFICATE ISSUED`), preventing conflicting active certificates on-chain (`409 PREVIOUS_CERTIFICATE_REVOCATION_REQUIRED`).
+- **Cryptographic PDF Engine & Embedded Signature:** Generates standardized A4 landscape diplomas with classical typography, vector seals, embedded Registrar script signatures, QR codes, and exact SHA-256 byte-level digests.
+- **Zero-Trust Public Verification:** Instant unauthenticated QR code / Certificate ID lookup cross-referencing PostgreSQL records against live on-chain smart contract state via JSON-RPC.
+- **Forensic PDF Inspector:** Deep binary parser that decompresses Flate streams, resolves font `/ToUnicode` CMaps, extracts rendered text coordinates, and detects forged or modified academic metrics.
+- **MetaMask Issuer-Wallet Validation:** Cross-checks the connected browser wallet against the institution's registered issuer address before gas execution, with dedicated mismatch handling.
+- **Append-Only Audit Logging:** Records immutable security, administrative, and state transition event trails with client IP addresses and structured metadata.
+
+---
+
+## 3. Core Workflows & Lifecycles
+
+### A. Certificate Request Lifecycle
+
+```text
+Student Request
+      ↓
+PENDING_VERIFICATION ──── (Department Officer Rejects) ───► REJECTED (Terminal)
+      ↓
+DEPARTMENT_VERIFIED  ──── (Registrar Rejects) ────────────► REJECTED (Terminal)
+      ↓
+APPROVED (Registrar Approval & PDF Generation with Signature)
+      ↓
+ISSUING (MetaMask Transaction Broadcast)
+      ↓
+ISSUED (Confirmed on Blockchain & Settled in Database)
+      ↓
+Public Verification (Valid Certificate)
+```
+
+---
+
+### B. Academic Correction Lifecycle
+
+```text
+Student Submits Correction
+      ↓
+PENDING_VERIFICATION ──── (Department Officer Rejects) ───► REJECTED (Terminal)
+      ↓
+DEPARTMENT_VERIFIED  ──── (Registrar Rejects) ────────────► REJECTED (Terminal)
+      ↓
+Registrar Approval (APPROVED)
+      ↓
+Atomic Database Update:
+  ├── student_profiles (Roll Number, Course, Admission Year, Graduation Year, CGPA, Grade)
+  ├── users (Full Legal Name)
+  └── audit_logs (ACADEMIC_CORRECTION_APPROVED + STUDENT_ACADEMIC_RECORD_UPDATED)
+```
+
+---
+
+### C. Replacement Certificate Lifecycle
+
+```text
+Old Certificate (Status: ISSUED)
+      ↓
+Academic Correction Approved (Authoritative Records Updated)
+      ↓
+Replacement Certificate Requested & Approved
+      ↓
+[Gating Rule: Backend blocks issuance until prior certificate is revoked]
+      ↓
+Old Certificate Revoked on Blockchain (Status: REVOKED)
+      ↓
+New Replacement Certificate Issued on Blockchain (Status: ISSUED)
+```
+
+---
+
+## 4. System Architecture
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -54,117 +126,208 @@ By combining multi-tenant relational data models in PostgreSQL, off-chain A4 dip
 
 ---
 
-## Technology Stack
+## 5. Technology Stack
 
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend** | React 19, Vite, Tailwind CSS v4, Lucide React, ethers.js v6 |
-| **Backend** | Node.js, Express, pg (PostgreSQL driver), bcryptjs, jsonwebtoken, pdf-lib, qrcode |
-| **Database** | PostgreSQL 14+ with relational foreign keys, unique constraints, and audit logs |
-| **Blockchain** | Solidity 0.8.28, Hardhat, OpenZeppelin Contracts 5.x (`Ownable`) |
-| **Testing** | Node.js Test Runner (`node --test`), Hardhat Test Suite, Vite Build |
+### Frontend (`Client/`)
+- **Framework:** React 19, Vite
+- **Styling & UI:** Tailwind CSS v4, Lucide React
+- **Web3 Integration:** ethers.js (v6)
 
----
+### Backend (`Server/`)
+- **Runtime & Server:** Node.js, Express.js
+- **Database Driver:** pg (node-postgres) with connection pooling
+- **Authentication & Security:** bcryptjs (10 salt rounds), jsonwebtoken (JWT)
+- **Document Processing:** pdf-lib, qrcode, multer, zlib (Flate decompression)
+- **Cryptography:** Node.js native `crypto` module (SHA-256)
 
-## Core Lifecycles & Workflows
+### Database (`Database/`)
+- **Database Engine:** PostgreSQL 14+ with relational foreign keys and UUID primary keys
 
-### 1. Certificate Request Lifecycle
-```text
-STUDENT REQUEST ──► PENDING_VERIFICATION ──► DEPARTMENT_VERIFIED ──► APPROVED ──► ISSUING ──► ISSUED
-                          │                         │
-                          ▼                         ▼
-                       REJECTED                  REJECTED
-```
-
-### 2. Academic Correction Lifecycle
-```text
-STUDENT CORRECTION ──► PENDING_VERIFICATION ──► DEPARTMENT_VERIFIED ──► REGISTRAR APPROVAL (APPROVED)
-                             │                         │
-                             ▼                         ▼
-                          REJECTED                  REJECTED
-```
-
-### 3. Replacement Certificate Lifecycle
-```text
-OLD CERTIFICATE (ISSUED) ──► CORRECTION APPROVED ──► REPLACEMENT REQUEST ──► OLD CERTIFICATE REVOKED ──► NEW CERTIFICATE ISSUED
-```
+### Blockchain (`Blockchain/`)
+- **Smart Contract Language:** Solidity `0.8.28`
+- **Security Standards:** OpenZeppelin Contracts `5.x` (`Ownable`)
+- **Development Framework:** Hardhat
 
 ---
 
-## Getting Started
+## 6. Security Overview
+
+- **Authoritative Backend Security:** Role verification, institutional scoping (`institution_id`), and departmental boundaries (`department_id`) are enforced on every backend route. Frontend UI gating is strictly for user experience.
+- **Private Key Sovereignty:** Private keys never touch CertiChain servers, environment variables, or databases. Signing is handled exclusively in the user's browser via MetaMask.
+- **Deterministic Hashing:** SHA-256 binary hash digests are computed across the serialized PDF bytes only **after** the Registrar signature and QR code are embedded.
+- **Immutable Certificate Snapshots:** Generating or correcting records never mutates historical certificate records, PDF binaries, or on-chain digests.
+- **No Concurrent Active Certificates:** Attempting to issue a replacement certificate while a prior certificate is active (`ISSUED`) is rejected with `409 PREVIOUS_CERTIFICATE_REVOCATION_REQUIRED`.
+- **Zero-Trust Public Lookup:** Public verification sanitizes all outputs, exposing only authorized verification metadata while preventing PII or credential leakage.
+
+---
+
+## 7. Project Structure
+
+```text
+CertiChain/
+├── Blockchain/              # Solidity contracts, Hardhat configuration & blockchain tests
+│   ├── contracts/           # CertiChain.sol smart contract
+│   ├── scripts/             # Deployment scripts (deploy.js)
+│   ├── test/                # Hardhat contract test suite
+│   ├── hardhat.config.js    # Hardhat network configuration
+│   └── package.json
+│
+├── Client/                  # React 19 frontend application
+│   ├── public/              # Static public assets
+│   ├── src/                 # React components, pages, portals, services
+│   │   ├── components/      # Role portals, verification views, modals
+│   │   ├── services/        # API client & Web3 wallet bridge
+│   │   ├── config/          # Blockchain & contract address config
+│   │   └── context/         # Toast and notification contexts
+│   ├── index.html
+│   ├── vite.config.js
+│   └── package.json
+│
+├── Server/                  # Node.js + Express backend API server
+│   ├── src/                 # Application source code
+│   │   ├── config/          # Database & environment configurations
+│   │   ├── controllers/     # Route controllers
+│   │   ├── middleware/      # Authentication, RBAC & error handlers
+│   │   ├── repositories/    # PostgreSQL data access layer
+│   │   ├── routes/          # REST API route endpoints
+│   │   ├── services/        # Business logic, PDF generator & blockchain verifier
+│   │   └── server.js        # Express server entry point
+│   ├── storage/             # Off-chain PDF storage directory
+│   ├── test/                # 13 backend integration test suites (228 tests)
+│   └── package.json
+│
+├── Database/                # PostgreSQL schema definitions and seed data
+│   ├── schema.sql           # Complete relational database DDL schema
+│   ├── seed.sql             # Safe academic seed dataset for testing
+│   └── README.md
+│
+├── .gitignore               # Git ignore rules protecting secrets & artifacts
+└── README.md                # Root project documentation
+```
+
+---
+
+## 8. Local Setup & Execution Guide
 
 ### Prerequisites
 - **Node.js:** v20.x or higher
 - **PostgreSQL:** v14.x or higher
-- **MetaMask Extension:** Installed in your web browser
+- **MetaMask:** Browser extension installed
 
 ---
 
-### Installation & Setup
+### Step 1: Clone Repository & Install Dependencies
 
-1. **Clone the Repository:**
-   ```bash
-   git clone https://github.com/sunilpy-dev/CertiChain.git
-   cd CertiChain
-   ```
+```bash
+# Clone the repository
+git clone https://github.com/sunilpy-dev/CertiChain.git
+cd CertiChain
 
-2. **Setup PostgreSQL Database:**
-   ```bash
-   # Create database
-   psql -U postgres -c "CREATE DATABASE certichain;"
+# Install Blockchain dependencies
+cd Blockchain && npm install
 
-   # Run schema & initial seed data
-   psql -U postgres -d certichain -f Database/schema.sql
-   psql -U postgres -d certichain -f Database/seed.sql
-   ```
+# Install Server dependencies
+cd ../Server && npm install
 
-3. **Install Dependencies:**
-   ```bash
-   # Root / Blockchain
-   cd Blockchain && npm install
-   
-   # Server
-   cd ../Server && npm install
-   
-   # Client
-   cd ../Client && npm install
-   ```
+# Install Client dependencies
+cd ../Client && npm install
 
-4. **Configure Environment Variables:**
-   - Copy `Server/.env.example` to `Server/.env` and adjust database credentials and JWT secret if needed.
-
-5. **Start Local Blockchain Node & Deploy Contract:**
-   ```bash
-   # Terminal 1: Start Hardhat Node
-   cd Blockchain
-   npx hardhat node
-
-   # Terminal 2: Deploy Smart Contract
-   cd Blockchain
-   npx hardhat run scripts/deploy.js --network localhost
-   ```
-
-6. **Start Backend Server:**
-   ```bash
-   # Terminal 3: Start Server
-   cd Server
-   npm run dev
-   ```
-
-7. **Start Frontend Application:**
-   ```bash
-   # Terminal 4: Start Client
-   cd Client
-   npm run dev
-   ```
+# Return to root directory
+cd ..
+```
 
 ---
 
-## Seed Accounts (Development & Demo)
+### Step 2: Database Setup
 
-All default seeded accounts use password: `Password123!`
+Ensure PostgreSQL is running locally:
 
-| Role | Email | Scope / Department |
+```bash
+# Create database
+psql -U postgres -c "CREATE DATABASE certichain;"
+
+# Apply DDL Schema
+psql -U postgres -d certichain -f Database/schema.sql
+
+# Seed initial development data
+psql -U postgres -d certichain -f Database/seed.sql
+```
+
+---
+
+### Step 3: Configure Environment Variables
+
+Create environment configuration files from the provided examples:
+
+```bash
+# Server configuration
+cp Server/.env.example Server/.env
+```
+
+Edit `Server/.env` with your PostgreSQL database credentials and JWT secret:
+```env
+PORT=5000
+NODE_ENV=development
+CLIENT_URL=http://localhost:5173
+
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=certichain
+DB_USER=postgres
+DB_PASSWORD=your_postgres_password_here
+
+JWT_SECRET=your_secure_jwt_secret_min_32_characters_here
+JWT_EXPIRES_IN=24h
+
+BLOCKCHAIN_RPC_URL=http://127.0.0.1:8545
+CONTRACT_ADDRESS=0x5FbDB2315678afecb367f032d93F642f64180aa3
+
+STORAGE_DIR=storage/certificates
+```
+
+---
+
+### Step 4: Start Local Blockchain & Deploy Contract
+
+```bash
+# Terminal 1: Start Hardhat local node
+cd Blockchain
+npx hardhat node
+
+# Terminal 2: Deploy CertiChain smart contract
+cd Blockchain
+npx hardhat run scripts/deploy.js --network localhost
+```
+
+---
+
+### Step 5: Start Backend API Server
+
+```bash
+# Terminal 3: Start Node.js backend
+cd Server
+npm run dev
+```
+
+---
+
+### Step 6: Start Frontend Application
+
+```bash
+# Terminal 4: Start React client
+cd Client
+npm run dev
+```
+
+The application will be accessible at `http://localhost:5173`.
+
+---
+
+## 9. Development Seed Accounts
+
+All default seeded development accounts use password: `Password123!`
+
+| Role | Email Address | Assigned Scope |
 | :--- | :--- | :--- |
 | **Platform Admin** | `admin@certichain.local` | Global System Administration |
 | **Institution Admin (Registrar)** | `registrar@nit.local` | National Institute of Technology |
@@ -174,12 +337,10 @@ All default seeded accounts use password: `Password123!`
 
 ---
 
-## Automated Verification & Testing
-
-CertiChain is backed by a 100% automated test suite across all architectural layers:
+## 10. Automated Testing & Verification
 
 ```bash
-# 1. Run Blockchain Smart Contract Tests (4 Tests)
+# 1. Run Smart Contract Test Suite (Blockchain Layer)
 cd Blockchain
 npx hardhat test
 
@@ -187,23 +348,13 @@ npx hardhat test
 cd ../Server
 npm test
 
-# 3. Run Client Production Build
+# 3. Verify Client Production Build
 cd ../Client
 npm run build
 ```
 
 ---
 
-## Documentation Index
+## License
 
-Detailed architectural, security, database, and specification documentation is maintained in the `Docs/` directory:
-
-- [`Docs/ARCHITECTURE.md`](Docs/ARCHITECTURE.md) — End-to-end system architecture, component lifecycles, and failure modes.
-- [`Docs/API_SPEC.md`](Docs/API_SPEC.md) — Comprehensive REST API endpoint specification with error codes.
-- [`Docs/DATABASE_SCHEMA.md`](Docs/DATABASE_SCHEMA.md) — Entity-relationship models, tables, columns, constraints, and audit logging.
-- [`Docs/SECURITY.md`](Docs/SECURITY.md) — Multi-tenant RBAC, threat modeling, and cryptographic invariants.
-- [`Docs/CERTIFICATE_SPEC.md`](Docs/CERTIFICATE_SPEC.md) — Standardized PDF visual specifications, signature embedding, and forensic analysis.
-- [`Docs/BLOCKCHAIN_SPEC.md`](Docs/BLOCKCHAIN_SPEC.md) — Smart contract specifications, on-chain state, and MetaMask integration.
-- [`Docs/RBAC_SPEC.md`](Docs/RBAC_SPEC.md) — Role-based access control matrix and multi-tenant scoping.
-- [`Docs/TEST_PLAN.md`](Docs/TEST_PLAN.md) — Automated test suite coverage and live demonstration runbook.
-- [`Docs/PROJECT_MEMORY.md`](Docs/PROJECT_MEMORY.md) — Architectural decision log (DEC-001 through DEC-031).
+This project is developed as an academic engineering project for verifiable digital credentials.

@@ -1,26 +1,60 @@
-﻿# CertiChain — Database Setup Guide
+# CertiChain — Database Setup Guide
 
-## PostgreSQL Setup
+The `Database/` directory contains the relational PostgreSQL DDL schemas, safe seed data, and migration files for CertiChain.
 
-1. Create database:
+---
+
+## Prerequisites
+
+- **PostgreSQL:** Version 14 or higher
+- **Extensions:** `uuid-ossp`, `pgcrypto` (automatically initialized by `schema.sql`)
+
+---
+
+## Database Initialization
+
+### 1. Create Database
+Connect to your PostgreSQL server and create the database:
 ```sql
 CREATE DATABASE certichain;
 ```
 
-2. Run schema:
+### 2. Apply Relational Schema
+Apply the DDL schema to create tables, custom enum types, constraints, and indexes:
 ```bash
 psql -U postgres -d certichain -f Database/schema.sql
 ```
 
-3. Run seed data (development/testing):
+### 3. Load Safe Development Seed Data (Optional for Demo)
+Populate institutional tenants, departments, authority accounts, and student profiles for local testing:
 ```bash
 psql -U postgres -d certichain -f Database/seed.sql
 ```
 
-## Seed Accounts (Development)
-All seeded user passwords are: `Password123!`
+---
 
-- **Platform Admin:** `admin@certichain.local`
-- **Institution Admin / Registrar:** `registrar@nit.local`
-- **Department Officer:** `officer.cse@nit.local`
-- **Student:** `aarav.kumar@student.nit.local`
+## Schema Overview
+
+- **`institutions`:** Multi-tenant institution profiles, custom email domains, and registered issuer EVM wallet addresses.
+- **`departments`:** Academic departments within institutions with unique composite codes.
+- **`users`:** Authenticated user credentials (bcrypt password hashes) and role assignments.
+- **`student_profiles`:** Live academic records (roll number, course, admission/graduation years, CGPA, grade).
+- **`certificate_requests`:** Student certificate requests and two-stage review state transitions.
+- **`academic_corrections`:** Proposed academic profile corrections and review workflows.
+- **`certificates`:** Generated degree certificates with immutable academic snapshots, storage keys, and SHA-256 digests.
+- **`blockchain_transactions`:** On-chain transaction receipts, confirmation counts, and block numbers.
+- **`audit_logs`:** Append-only security and administrative event logs with metadata snapshots.
+
+---
+
+## Development Seed Accounts
+
+All default development seed accounts use the password: `Password123!`
+
+| Role | Email | Institution / Department |
+| :--- | :--- | :--- |
+| **Platform Admin** | `admin@certichain.local` | Platform System Administrator |
+| **Institution Admin (Registrar)** | `registrar@nit.local` | National Institute of Technology |
+| **Department Officer** | `officer.cse@nit.local` | Computer Science & Engineering (NIT) |
+| **Department Officer** | `officer.ece@nit.local` | Electronics & Communication (NIT) |
+| **Student** | `aarav.kumar@student.nit.local` | Computer Science & Engineering (NIT) |

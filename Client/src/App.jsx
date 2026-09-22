@@ -57,7 +57,7 @@ function AppLayout({ user, serverStatus, onLogout, children }) {
               <span>CertiChain — Blockchain-Based Academic Certificate Verification</span>
             </div>
             <span className="font-mono-crypto text-[11px] text-slate-400">
-              Phase 5: Standardized Diploma PDF Issuance (v1.0.0)
+               Standardized Diploma PDF Issuance (v1.0.0)
             </span>
           </div>
         </footer>

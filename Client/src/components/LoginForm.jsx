@@ -121,7 +121,7 @@ export const LoginForm = ({ onLogin, loading, error }) => {
         {/* Bottom: Institutional Security Notice */}
         <div className="relative z-10 pt-4 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
           <span>Official University Registry Network</span>
-          <span className="font-mono text-slate-500">v0.4.0</span>
+          <span className="font-mono text-slate-500">v1.0.0</span>
         </div>
       </div>
 
