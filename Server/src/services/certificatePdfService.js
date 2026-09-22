@@ -179,7 +179,9 @@ const certificatePdfService = {
     // Academic Evaluation & Cohort Details
     const cgpaStr = cgpa ? `${cgpa} CGPA` : 'First Class';
     const gradeStr = grade ? ` • ${grade}` : '';
-    const cohortStr = `Cohort: ${admissionYear || 2022} – ${graduationYear || 2026}`;
+    const gradYr = Number(graduationYear) || 2026;
+    const admYr = Number(admissionYear) || (gradYr - 4);
+    const cohortStr = `Cohort: ${admYr} – ${gradYr}`;
     const evalText = `Academic Evaluation: ${cgpaStr}${gradeStr}   |   ${cohortStr}`;
     const evalWidth = fontHelvetica.widthOfTextAtSize(evalText, 11);
     page.drawText(evalText, {

@@ -443,11 +443,13 @@ test('Step 4 Academic Correction Workflow Test Suite', async (t) => {
     assert.ok(data.correction.approved_at, 'approved_at timestamp must be set');
     assert.ok(data.correction.approved_by, 'approved_by must be set');
 
-    // Verify 16: student_profiles updated
+    // Verify 16: student_profiles updated with derived timeline
     const profileRes = await db.query('SELECT * FROM student_profiles WHERE user_id = $1', [studentUserId]);
     const updatedProfile = profileRes.rows[0];
     assert.strictEqual(updatedProfile.roll_number, `${initialRollNumber}-CORR`);
     assert.strictEqual(updatedProfile.course, 'Bachelor of Technology in Computer Science & Engineering');
+    assert.strictEqual(updatedProfile.graduation_year, 2026);
+    assert.strictEqual(updatedProfile.admission_year, 2022); // Derived: 2026 - 4
     assert.strictEqual(parseFloat(updatedProfile.cgpa), 8.75);
     assert.strictEqual(updatedProfile.grade, 'First Class with Distinction');
 

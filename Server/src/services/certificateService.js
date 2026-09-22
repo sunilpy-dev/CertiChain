@@ -7,6 +7,7 @@ const {
   certificateRepository,
   certificateRequestRepository,
   studentProfileRepository,
+  userRepository,
   blockchainTransactionRepository,
   auditLogRepository,
 } = require('../repositories');
@@ -91,19 +92,33 @@ const certificateService = {
       // Construct canonical public verification URL for QR payload
       const verificationUrl = `${config.clientUrl}/verify/${certificateId}`;
 
+      // Fetch current authoritative student profile and user
+      const studentProfile = await studentProfileRepository.findById(request.student_id);
+      const studentUser = studentProfile ? await userRepository.findById(studentProfile.user_id) : null;
+
+      const studentName = studentUser?.full_name || request.student_name;
+      const rollNumber = studentProfile?.roll_number || request.roll_number;
+      const course = studentProfile?.course || request.course;
+      const departmentName = request.department_name;
+      const institutionName = request.institution_name || 'National Institute of Technology';
+      const graduationYear = studentProfile?.graduation_year || request.graduation_year || 2026;
+      const admissionYear = studentProfile?.admission_year || (graduationYear - 4);
+      const cgpa = studentProfile?.cgpa || request.cgpa;
+      const grade = studentProfile?.grade || request.grade;
+
       // Render standardized PDF document
       const issueDate = new Date();
       const pdfBytes = await certificatePdfService.generateCertificatePdf({
         certificateId,
-        studentName: request.student_name,
-        rollNumber: request.roll_number,
-        course: request.course,
-        departmentName: request.department_name,
-        institutionName: request.institution_name || 'National Institute of Technology',
-        admissionYear: request.admission_year || 2022,
-        graduationYear: request.graduation_year || 2026,
-        cgpa: request.cgpa,
-        grade: request.grade,
+        studentName,
+        rollNumber,
+        course,
+        departmentName,
+        institutionName,
+        admissionYear,
+        graduationYear,
+        cgpa,
+        grade,
         issueDate,
         issuingAuthority: 'Office of the Registrar',
         verificationUrl,
@@ -132,13 +147,13 @@ const certificateService = {
           institution_id: request.institution_id,
           student_id: request.student_id,
           certificate_type: 'BE_DEGREE',
-          student_name_snapshot: request.student_name,
-          roll_number_snapshot: request.roll_number,
-          course_snapshot: request.course,
-          department_snapshot: request.department_name,
-          graduation_year_snapshot: request.graduation_year || 2026,
-          cgpa_snapshot: request.cgpa,
-          grade_snapshot: request.grade,
+          student_name_snapshot: studentName,
+          roll_number_snapshot: rollNumber,
+          course_snapshot: course,
+          department_snapshot: departmentName,
+          graduation_year_snapshot: graduationYear,
+          cgpa_snapshot: cgpa,
+          grade_snapshot: grade,
           issuing_authority: 'Office of the Registrar',
           issue_date: issueDate,
           status: 'APPROVED',
@@ -1253,6 +1268,23 @@ const certificateService = {
       );
       error.status = 400;
       error.code = 'INVALID_CERTIFICATE_STATUS';
+      throw error;
+    }
+
+    // 6.05 Replacement Certificate Sequence Gating:
+    // Check if the student already has another active ISSUED certificate
+    const existingStudentCerts = await certificateRepository.findByStudentId(certificate.student_id);
+    const activeConflictingCert = existingStudentCerts.find(
+      (c) => c.id !== certificate.id && c.status === 'ISSUED'
+    );
+    if (activeConflictingCert) {
+      console.error(`[DIAGNOSTIC][CID:${correlationId}][CERT:${certificate.certificate_id}] FAILURE Active conflicting certificate found: ${activeConflictingCert.certificate_id}`);
+      const error = new Error(
+        `A previously issued active certificate (${activeConflictingCert.certificate_id}) exists for this student. The previous certificate must be revoked on-chain before a replacement certificate can be issued.`
+      );
+      error.status = 409;
+      error.code = 'PREVIOUS_CERTIFICATE_REVOCATION_REQUIRED';
+      error.conflictingCertificateId = activeConflictingCert.certificate_id;
       throw error;
     }
 

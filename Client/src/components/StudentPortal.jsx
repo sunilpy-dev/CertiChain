@@ -298,7 +298,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
     : 'New Request';
 
   const correctionButtonTooltip = hasActiveCorrection
-    ? 'Academic correction in progress. You cannot submit another correction while one is pending.'
+    ? 'Academic correction already in progress. You cannot submit another correction until the current request is completed.'
     : hasActiveRequest
     ? 'Academic correction is unavailable while your certificate request is being processed.'
     : 'Submit an academic record correction request';
@@ -731,8 +731,13 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
 
               <button
                 onClick={handleOpenCorrectionModal}
-                disabled={hasActiveCorrection}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 rounded shadow-xs cursor-pointer self-start sm:self-auto shrink-0 transition-colors"
+                disabled={isCorrectionBlocked}
+                title={correctionButtonTooltip}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded shadow-xs self-start sm:self-auto shrink-0 transition-colors ${
+                  isCorrectionBlocked
+                    ? 'bg-rose-300 text-rose-100 cursor-not-allowed opacity-60'
+                    : 'text-white bg-rose-700 hover:bg-rose-800 cursor-pointer'
+                }`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Request Academic Correction</span>
@@ -1656,33 +1661,75 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                       </div>
                     </div>
 
-                    {/* Proposed vs Current Summary */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 p-3 rounded border border-slate-200">
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Name</span>
-                        <span className="font-bold text-slate-800 truncate block">{corr.proposed_full_name}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Roll No</span>
-                        <span className="font-mono text-slate-800 font-bold block">{corr.proposed_roll_number}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Course</span>
-                        <span className="text-slate-800 font-medium truncate block">{corr.proposed_course}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Grad Year</span>
-                        <span className="text-slate-800 font-bold block">{corr.proposed_graduation_year}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">CGPA</span>
-                        <span className="text-slate-800 font-extrabold block">{corr.proposed_cgpa}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Grade</span>
-                        <span className="text-slate-800 font-semibold block">{corr.proposed_grade || '—'}</span>
-                      </div>
-                    </div>
+                    {/* Proposed vs Previous Values Grid */}
+                    {(() => {
+                      const gradYear = corr.proposed_graduation_year || profile?.graduationYear || 2026;
+                      const admYear = gradYear - 4;
+                      const derivedTimeline = `${admYear} – ${gradYear}`;
+
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 p-3 rounded border border-slate-200">
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-bold uppercase block">Full Name</span>
+                              <span className="font-bold text-slate-800 truncate block">{corr.proposed_full_name || profile?.fullName}</span>
+                              {corr.proposed_full_name && corr.proposed_full_name !== profile?.fullName && (
+                                <span className="text-[10px] text-slate-400 block line-through truncate">{profile?.fullName}</span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-bold uppercase block">Roll No</span>
+                              <span className="font-mono text-slate-800 font-bold block">{corr.proposed_roll_number || profile?.rollNumber}</span>
+                              {corr.proposed_roll_number && corr.proposed_roll_number !== profile?.rollNumber && (
+                                <span className="text-[10px] text-slate-400 font-mono block line-through truncate">{profile?.rollNumber}</span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-bold uppercase block">Course</span>
+                              <span className="text-slate-800 font-medium truncate block">{corr.proposed_course || profile?.course}</span>
+                              {corr.proposed_course && corr.proposed_course !== profile?.course && (
+                                <span className="text-[10px] text-slate-400 block line-through truncate">{profile?.course}</span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-bold uppercase block">Grad Year</span>
+                              <span className="text-slate-800 font-bold block">{gradYear}</span>
+                              {corr.proposed_graduation_year && corr.proposed_graduation_year !== profile?.graduationYear && (
+                                <span className="text-[10px] text-slate-400 block line-through">{profile?.graduationYear}</span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-bold uppercase block">CGPA</span>
+                              <span className="text-slate-800 font-extrabold block">{corr.proposed_cgpa !== null && corr.proposed_cgpa !== undefined ? corr.proposed_cgpa : profile?.cgpa}</span>
+                              {corr.proposed_cgpa !== null && corr.proposed_cgpa !== undefined && parseFloat(corr.proposed_cgpa) !== parseFloat(profile?.cgpa) && (
+                                <span className="text-[10px] text-slate-400 block line-through">{profile?.cgpa}</span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-bold uppercase block">Grade</span>
+                              <span className="text-slate-800 font-semibold block">{corr.proposed_grade || profile?.grade || '—'}</span>
+                              {corr.proposed_grade && corr.proposed_grade !== profile?.grade && (
+                                <span className="text-[10px] text-slate-400 block line-through truncate">{profile?.grade}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Authoritative Derived Timeline & Notice */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-blue-50/70 rounded border border-blue-200 text-xs">
+                            <div className="flex items-center gap-1.5 text-blue-950 font-semibold">
+                              <Calendar className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                              <span>Derived Academic Timeline: <strong className="font-bold">{derivedTimeline}</strong> (4-Year Bachelor of Engineering)</span>
+                            </div>
+                            {corr.status === 'APPROVED' && (
+                              <div className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>These corrected academic records will be used for the next certificate issuance.</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Verification Details */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">

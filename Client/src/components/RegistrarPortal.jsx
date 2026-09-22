@@ -1371,32 +1371,52 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                         </div>
 
                         {/* Proposed Values Summary Grid */}
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 p-3 rounded border border-slate-200">
-                          <div>
-                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Name</span>
-                            <span className="font-bold text-slate-900 truncate block">{corr.proposed_full_name}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Roll No</span>
-                            <span className="font-mono text-[#0B192C] font-bold block">{corr.proposed_roll_number}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Course</span>
-                            <span className="text-slate-800 font-medium truncate block">{corr.proposed_course}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Grad Year</span>
-                            <span className="text-slate-800 font-bold block">{corr.proposed_graduation_year}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed CGPA</span>
-                            <span className="text-slate-900 font-extrabold block">{corr.proposed_cgpa}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Grade</span>
-                            <span className="text-slate-800 font-semibold block">{corr.proposed_grade || '—'}</span>
-                          </div>
-                        </div>
+                        {(() => {
+                          const gradYear = corr.proposed_graduation_year || 2026;
+                          const derivedTimeline = `${gradYear - 4} – ${gradYear}`;
+                          return (
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 p-3 rounded border border-slate-200">
+                                <div>
+                                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Name</span>
+                                  <span className="font-bold text-slate-900 truncate block">{corr.proposed_full_name}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Roll No</span>
+                                  <span className="font-mono text-[#0B192C] font-bold block">{corr.proposed_roll_number}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Course</span>
+                                  <span className="text-slate-800 font-medium truncate block">{corr.proposed_course}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Grad Year</span>
+                                  <span className="text-slate-800 font-bold block">{corr.proposed_graduation_year}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed CGPA</span>
+                                  <span className="text-slate-900 font-extrabold block">{corr.proposed_cgpa}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Proposed Grade</span>
+                                  <span className="text-slate-800 font-semibold block">{corr.proposed_grade || '—'}</span>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-purple-50/70 rounded border border-purple-200 text-xs">
+                                <div className="text-purple-950 font-semibold">
+                                  Derived Academic Timeline: <strong className="font-bold">{derivedTimeline}</strong> (4-Year Program)
+                                </div>
+                                {corr.status === 'APPROVED' && (
+                                  <div className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                    <span>These corrected academic records will be used for the next certificate issuance.</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Verification & Approval Info */}
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
@@ -3080,6 +3100,19 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
                     </span>
                   </div>
 
+                  {/* Derived Academic Timeline */}
+                  {selectedCorrection.proposed_graduation_year && (
+                    <div className="px-4 py-2.5 grid grid-cols-3 items-center bg-purple-50/40">
+                      <span className="font-semibold text-purple-900">Derived Academic Timeline</span>
+                      <span className="text-slate-500">
+                        {selectedCorrection.current_graduation_year ? `${selectedCorrection.current_graduation_year - 4} – ${selectedCorrection.current_graduation_year}` : '—'}
+                      </span>
+                      <span className="font-bold text-purple-950 bg-purple-100/70 px-2 py-0.5 rounded border border-purple-300">
+                        {selectedCorrection.proposed_graduation_year - 4} – {selectedCorrection.proposed_graduation_year}
+                      </span>
+                    </div>
+                  )}
+
                   {/* CGPA */}
                   <div className="px-4 py-2.5 grid grid-cols-3 items-center">
                     <span className="font-semibold text-slate-600">Cumulative GPA</span>
@@ -3101,8 +3134,13 @@ export const RegistrarPortal = ({ user, currentTab = 'registry' }) => {
               </div>
 
               {/* Warning Notice */}
-              <div className="p-3 bg-amber-50 rounded border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                <span className="font-bold">Authoritative Update Notice:</span> Approving this correction will atomically update the student's authoritative database profile (`student_profiles` & `users.full_name`) and record before/after audit entries.
+              <div className="p-3 bg-amber-50 rounded border border-amber-200 text-xs text-amber-900 leading-relaxed space-y-1">
+                <div>
+                  <span className="font-bold">Authoritative Update Notice:</span> Approving this correction will atomically update the student's authoritative database profile (`student_profiles` & `users.full_name`) with derived cohort timeline (`admission_year = graduation_year - 4`) and record before/after audit entries.
+                </div>
+                <div className="text-[11px] text-emerald-800 font-semibold">
+                  ✓ These corrected academic records will be used for the next certificate issuance.
+                </div>
               </div>
             </div>
 

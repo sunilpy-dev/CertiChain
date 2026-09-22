@@ -880,3 +880,111 @@ test('certificateService.getCertificatePdfStream Blockchain Gating Suite', async
   });
 });
 
+test('Replacement Certificate Lifecycle & Conflicting Active Certificate Gating Suite', async (t) => {
+  const originalVerify = blockchainService.verifyCertificateIssuance;
+  let studentProfileId;
+  let oldCert;
+  let replacementCert;
+
+  t.before(async () => {
+    const studentRes = await db.query(`SELECT id FROM student_profiles WHERE institution_id = $1 LIMIT 1;`, [INST_ID_1]);
+    studentProfileId = studentRes.rows[0].id;
+
+    // Create an old active ISSUED certificate
+    oldCert = await certificateRepository.create({
+      certificate_id: `CERT-OLD-${Date.now().toString().slice(-4)}`,
+      institution_id: INST_ID_1,
+      student_id: studentProfileId,
+      certificate_type: 'BE_DEGREE',
+      student_name_snapshot: 'Old Student Snapshot',
+      roll_number_snapshot: '2022-OLD-001',
+      course_snapshot: 'B.Tech',
+      department_snapshot: 'CSE',
+      graduation_year_snapshot: 2026,
+      cgpa_snapshot: 8.00,
+      issuing_authority: 'Registrar',
+      status: 'ISSUED',
+      certificate_hash: '1111111111111111111111111111111111111111111111111111111111111111',
+      issued_at: new Date(),
+    });
+
+    // Create a new replacement APPROVED certificate for the same student
+    replacementCert = await certificateRepository.create({
+      certificate_id: `CERT-NEW-${Date.now().toString().slice(-4)}`,
+      institution_id: INST_ID_1,
+      student_id: studentProfileId,
+      certificate_type: 'BE_DEGREE',
+      student_name_snapshot: 'New Student Snapshot',
+      roll_number_snapshot: '2022-NEW-001',
+      course_snapshot: 'B.Tech',
+      department_snapshot: 'CSE',
+      graduation_year_snapshot: 2026,
+      cgpa_snapshot: 8.75,
+      issuing_authority: 'Registrar',
+      status: 'APPROVED',
+      certificate_hash: '2222222222222222222222222222222222222222222222222222222222222222',
+    });
+  });
+
+  t.after(async () => {
+    blockchainService.verifyCertificateIssuance = originalVerify;
+    if (replacementCert) await db.query(`DELETE FROM certificates WHERE id = $1;`, [replacementCert.id]);
+    if (oldCert) await db.query(`DELETE FROM certificates WHERE id = $1;`, [oldCert.id]);
+  });
+
+  await t.test('1. Replacement certificate cannot be issued while previous certificate is ISSUED (409 PREVIOUS_CERTIFICATE_REVOCATION_REQUIRED)', async () => {
+    const uniqueTx = `0x${crypto.randomBytes(32).toString('hex')}`;
+    blockchainService.verifyCertificateIssuance = async () => ({
+      verified: true,
+      transaction: { transactionHash: uniqueTx, blockNumber: 1, status: 1, confirmations: 1, from: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' },
+      onChainRecord: { certificateId: replacementCert.certificate_id, certificateHash: '0x2222222222222222222222222222222222222222222222222222222222222222', issuerWallet: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266', status: 'ISSUED' },
+      issuerAuthorization: { isAuthorized: true },
+    });
+
+    const registrarUser = {
+      id: USER_REGISTRAR,
+      role: 'INSTITUTION_ADMIN',
+      institutionId: INST_ID_1,
+    };
+
+    await assert.rejects(
+      async () => {
+        await certificateService.recordBlockchainTransaction(registrarUser, replacementCert.certificate_id, {
+          transactionHash: uniqueTx,
+        });
+      },
+      (err) => {
+        assert.strictEqual(err.status, 409);
+        assert.strictEqual(err.code, 'PREVIOUS_CERTIFICATE_REVOCATION_REQUIRED');
+        return true;
+      }
+    );
+  });
+
+  await t.test('2. Once previous certificate is marked REVOKED, replacement certificate issuance succeeds', async () => {
+    // Mark old certificate as REVOKED
+    await db.query(`UPDATE certificates SET status = 'REVOKED', revoked_at = NOW() WHERE id = $1;`, [oldCert.id]);
+
+    const uniqueTx = `0x${crypto.randomBytes(32).toString('hex')}`;
+    blockchainService.verifyCertificateIssuance = async () => ({
+      verified: true,
+      transaction: { transactionHash: uniqueTx, blockNumber: 2, status: 1, confirmations: 1, from: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' },
+      onChainRecord: { certificateId: replacementCert.certificate_id, certificateHash: '0x2222222222222222222222222222222222222222222222222222222222222222', issuerWallet: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266', status: 'ISSUED' },
+      issuerAuthorization: { isAuthorized: true },
+    });
+
+    const registrarUser = {
+      id: USER_REGISTRAR,
+      role: 'INSTITUTION_ADMIN',
+      institutionId: INST_ID_1,
+    };
+
+    const result = await certificateService.recordBlockchainTransaction(registrarUser, replacementCert.certificate_id, {
+      transactionHash: uniqueTx,
+    });
+
+    assert.ok(result);
+    assert.strictEqual(result.certificate.status, 'ISSUED');
+  });
+});
+

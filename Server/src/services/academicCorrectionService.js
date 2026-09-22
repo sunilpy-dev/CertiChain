@@ -436,6 +436,7 @@ const academicCorrectionService = {
         rollNumber: studentProfile.roll_number,
         course: studentProfile.course,
         graduationYear: studentProfile.graduation_year,
+        admissionYear: studentProfile.admission_year,
         cgpa: studentProfile.cgpa ? parseFloat(studentProfile.cgpa) : null,
         grade: studentProfile.grade,
       };
@@ -445,6 +446,7 @@ const academicCorrectionService = {
       const updatedRollNumber = correction.proposed_roll_number || studentProfile.roll_number;
       const updatedCourse = correction.proposed_course || studentProfile.course;
       const updatedGraduationYear = correction.proposed_graduation_year || studentProfile.graduation_year;
+      const derivedAdmissionYear = updatedGraduationYear ? (parseInt(updatedGraduationYear, 10) - 4) : studentProfile.admission_year;
       const updatedCgpa = correction.proposed_cgpa !== null && correction.proposed_cgpa !== undefined
         ? parseFloat(correction.proposed_cgpa)
         : (studentProfile.cgpa ? parseFloat(studentProfile.cgpa) : null);
@@ -458,20 +460,22 @@ const academicCorrectionService = {
         );
       }
 
-      // 5. Update student_profiles table
+      // 5. Update student_profiles table with derived cohort admission_year
       await client.query(
         `UPDATE student_profiles
          SET roll_number = $1,
              course = $2,
              graduation_year = $3,
-             cgpa = $4,
-             grade = $5,
+             admission_year = $4,
+             cgpa = $5,
+             grade = $6,
              updated_at = NOW()
-         WHERE id = $6;`,
+         WHERE id = $7;`,
         [
           updatedRollNumber,
           updatedCourse,
           updatedGraduationYear,
+          derivedAdmissionYear,
           updatedCgpa,
           updatedGrade,
           correction.student_id,
@@ -496,6 +500,7 @@ const academicCorrectionService = {
         rollNumber: updatedRollNumber,
         course: updatedCourse,
         graduationYear: updatedGraduationYear,
+        admissionYear: derivedAdmissionYear,
         cgpa: updatedCgpa,
         grade: updatedGrade,
       };
