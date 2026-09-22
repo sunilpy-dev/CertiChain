@@ -112,7 +112,7 @@ export const LoginForm = ({ onLogin, loading, error }) => {
 
               <div className="pt-2 border-t border-slate-700/50 flex items-center justify-between text-[10px] font-mono-crypto text-slate-400">
                 <span className="truncate max-w-[200px]">SHA-256: 0x8a92f...7e41c</span>
-                <span className="text-blue-300 font-medium">Phase 4 Ready</span>
+                <span className="text-blue-300 font-medium">Version 1.0.0 Ready</span>
               </div>
             </div>
           </div>
