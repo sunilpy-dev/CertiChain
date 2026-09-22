@@ -280,7 +280,7 @@ JWT_SECRET=your_secure_jwt_secret_min_32_characters_here
 JWT_EXPIRES_IN=24h
 
 BLOCKCHAIN_RPC_URL=http://127.0.0.1:8545
-CONTRACT_ADDRESS=0x5FbDB2315678afecb367f032d93F642f64180aa3
+CONTRACT_ADDRESS=your_contract_deployed_address
 
 STORAGE_DIR=storage/certificates
 ```

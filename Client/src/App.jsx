@@ -54,7 +54,7 @@ function AppLayout({ user, serverStatus, onLogout, children }) {
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
             <div className="flex items-center gap-2">
               <img src="/Logo.png" alt="Logo" className="w-4 h-4 object-contain" />
-              <span>CertiChain — Blockchain-Based Academic Certificate Verification</span>
+              <span>CertiChain - Blockchain-Based Academic Certificate Verification</span>
             </div>
             <span className="font-mono-crypto text-[11px] text-slate-400">
                Standardized Diploma PDF Issuance (v1.0.0)
