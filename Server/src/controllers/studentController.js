@@ -320,9 +320,18 @@ const studentController = {
         });
       }
 
-      if (sGraduationYear < sAdmissionYear) {
+      if (sGraduationYear !== sAdmissionYear + 4) {
         return res.status(400).json({
-          error: { code: 'VALIDATION_ERROR', message: 'Graduation year cannot be earlier than admission year.' },
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: `Graduation year (${sGraduationYear}) must be exactly 4 years after admission year (${sAdmissionYear}) for Bachelor of Engineering programs (e.g., Admission: ${sAdmissionYear}, Graduation: ${sAdmissionYear + 4}).`,
+          },
+        });
+      }
+
+      if (isNaN(sCgpa) || sCgpa < 0 || sCgpa > 10) {
+        return res.status(400).json({
+          error: { code: 'VALIDATION_ERROR', message: 'CGPA must be a valid number between 0.00 and 10.00.' },
         });
       }
 

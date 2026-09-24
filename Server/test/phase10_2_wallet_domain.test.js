@@ -328,7 +328,7 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     assert.strictEqual(body.student.email, validEmail.toLowerCase());
   });
 
-  await t.test('9.1. Student provisioning rejects if graduation year is earlier than admission year', async () => {
+  await t.test('9.1. Student provisioning rejects if graduation year is not exactly 4 years after admission year', async () => {
     const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
     const validEmail = `student.invalid.year.${Date.now()}@student.nit.local`;
     const res = await fetch(`${baseUrl}/api/students`, {
@@ -342,8 +342,8 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
         email: validEmail,
         rollNumber: roll,
         course: 'Bachelor of Technology in Computer Engineering',
-        admissionYear: 2024,
-        graduationYear: 2022, // Invalid: earlier than admission year
+        admissionYear: 2023,
+        graduationYear: 2026, // Invalid: 3 years instead of 4
         cgpa: 9.00,
         grade: 'First Class with Distinction',
       }),
@@ -352,7 +352,7 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     assert.strictEqual(res.status, 400);
     const body = await res.json();
     assert.strictEqual(body.error.code, 'VALIDATION_ERROR');
-    assert.ok(body.error.message.includes('Graduation year cannot be earlier than admission year'));
+    assert.ok(body.error.message.includes('must be exactly 4 years after admission year'));
   });
 
   // 10. Missing Institution Wallet Issuance Safety

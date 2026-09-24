@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   GraduationCap,
@@ -30,6 +30,17 @@ export const Sidebar = ({
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
+
+  // Mobile drawer background-scroll locking with clean restoration on unmount/close
+  useEffect(() => {
+    if (mobileOpen) {
+      const originalOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = originalOverflow;
+      };
+    }
+  }, [mobileOpen]);
 
   const getNavGroups = () => {
     switch (user?.role) {
@@ -170,9 +181,9 @@ export const Sidebar = ({
           mobileOpen ? 'translate-x-0 w-72' : '-translate-x-full lg:translate-x-0'
         } ${collapsed ? 'lg:w-20' : 'lg:w-64'}`}
       >
-        {/* Top: Logo & Collapse Controls */}
-        <div>
-          <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/80">
+        {/* Top: Logo & Collapse Controls & Navigation */}
+        <div className="flex-1 overflow-y-auto min-h-0">
+          <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/80 sticky top-0 bg-[#0B192C] z-10">
             <div className="flex items-center gap-3 overflow-hidden cursor-pointer" onClick={() => navigate('/')}>
               <img
                 src="/Logo.png"

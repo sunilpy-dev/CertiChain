@@ -203,8 +203,17 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         setProvisioningLoading(false);
         return;
       }
-      if (provisionForm.graduationYear < provisionForm.admissionYear) {
-        setFeedback({ type: 'error', message: 'Graduation year cannot be earlier than admission year.' });
+      if (provisionForm.graduationYear !== provisionForm.admissionYear + 4) {
+        setFeedback({
+          type: 'error',
+          message: `Graduation year (${provisionForm.graduationYear}) must be exactly 4 years after admission year (${provisionForm.admissionYear}) for Bachelor of Engineering programs (e.g., Admission: ${provisionForm.admissionYear}, Graduation: ${provisionForm.admissionYear + 4}).`,
+        });
+        setProvisioningLoading(false);
+        return;
+      }
+
+      if (provisionForm.cgpa < 0 || provisionForm.cgpa > 10 || isNaN(provisionForm.cgpa)) {
+        setFeedback({ type: 'error', message: 'CGPA must be a valid number between 0.00 and 10.00.' });
         setProvisioningLoading(false);
         return;
       }
@@ -1183,7 +1192,10 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                   <input
                     type="number"
                     value={provisionForm.admissionYear}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, admissionYear: parseInt(e.target.value, 10) || 2022 })}
+                    onChange={(e) => {
+                      const adm = parseInt(e.target.value, 10) || 2022;
+                      setProvisionForm({ ...provisionForm, admissionYear: adm, graduationYear: adm + 4 });
+                    }}
                     className="w-full px-3 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-medium text-slate-800"
                   />
                 </div>
@@ -1193,9 +1205,11 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                   </label>
                   <input
                     type="number"
-                    min={provisionForm.admissionYear}
                     value={provisionForm.graduationYear}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, graduationYear: parseInt(e.target.value, 10) || 2026 })}
+                    onChange={(e) => {
+                      const grad = parseInt(e.target.value, 10) || 2026;
+                      setProvisionForm({ ...provisionForm, graduationYear: grad, admissionYear: grad - 4 });
+                    }}
                     className="w-full px-3 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none font-medium text-slate-800"
                   />
                 </div>
