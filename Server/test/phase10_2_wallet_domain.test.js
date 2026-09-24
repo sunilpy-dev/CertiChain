@@ -492,4 +492,169 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     assert.strictEqual(body.user.institutionEmailDomain, 'nit.local');
     assert.ok(body.user.institutionWalletAddress);
   });
+
+  // 12. POST /api/auth/login returns complete tenant profile including institutionEmailDomain
+  await t.test('12. POST /api/auth/login includes institutionEmailDomain and institutionName', async () => {
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'registrar@nit.local',
+        password: 'Password@123',
+      }),
+    });
+
+    assert.strictEqual(res.status, 200);
+    const body = await res.json();
+    assert.ok(body.token);
+    assert.ok(body.user);
+    assert.strictEqual(body.user.institutionEmailDomain, 'nit.local');
+    assert.strictEqual(body.user.role, 'INSTITUTION_ADMIN');
+  });
+
+  // 13. Multi-Tenant Institution (TSEC): Provisioning, Login, and Tenant-Scoped Student Enrollment
+  await t.test('13. Multi-Tenant (TSEC): Registrar receives tsec.edu.local domain and provisions student', async () => {
+    // 1. Create TSEC institution
+    const tsecInstRes = await fetch(`${baseUrl}/api/admin/institutions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        code: `TSEC-${Date.now().toString().slice(-4)}`,
+        name: 'Thadomal Shahani Engineering College',
+        emailDomain: 'tsec.edu.local',
+        walletAddress: ethers.Wallet.createRandom().address,
+      }),
+    });
+    assert.strictEqual(tsecInstRes.status, 201);
+    const tsecInst = (await tsecInstRes.json()).institution;
+
+    // 2. Create Computer Engineering department in TSEC
+    const tsecDeptRes = await fetch(`${baseUrl}/api/admin/departments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        institutionId: tsecInst.id,
+        name: 'Computer Engineering',
+        code: 'CSE',
+      }),
+    });
+    assert.strictEqual(tsecDeptRes.status, 201);
+    const tsecDept = (await tsecDeptRes.json()).department;
+
+    // 3. Provision TSEC Registrar
+    const tsecRegEmail = `registrar.${Date.now()}@tsec.edu.local`;
+    const tsecRegRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'TSEC Registrar',
+        email: tsecRegEmail,
+        password: 'Password@123',
+        role: 'INSTITUTION_ADMIN',
+        institutionId: tsecInst.id,
+      }),
+    });
+    assert.strictEqual(tsecRegRes.status, 201);
+
+    // 4. Log in as TSEC Registrar and verify institutionEmailDomain
+    const tsecLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: tsecRegEmail,
+        password: 'Password@123',
+      }),
+    });
+    assert.strictEqual(tsecLoginRes.status, 200);
+    const tsecLoginBody = await tsecLoginRes.json();
+    const tsecToken = tsecLoginBody.token;
+    assert.strictEqual(tsecLoginBody.user.institutionEmailDomain, 'tsec.edu.local');
+
+    // 5. Verify /api/auth/me for TSEC Registrar
+    const tsecMeRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${tsecToken}` },
+    });
+    assert.strictEqual(tsecMeRes.status, 200);
+    const tsecMeBody = await tsecMeRes.json();
+    assert.strictEqual(tsecMeBody.user.institutionEmailDomain, 'tsec.edu.local');
+
+    // 6. Provision student in TSEC with valid @student.tsec.edu.local email
+    const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
+    const studentEmail = `sunil.${Date.now()}@student.tsec.edu.local`;
+    const studentRes = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tsecToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Sunil Sharma',
+        email: studentEmail,
+        rollNumber: roll,
+        departmentId: tsecDept.id,
+        course: 'Bachelor of Engineering in Computer Engineering',
+        admissionYear: 2022,
+        graduationYear: 2026,
+        cgpa: 9.20,
+        grade: 'First Class with Distinction',
+      }),
+    });
+    assert.strictEqual(studentRes.status, 201);
+    const studentBody = await studentRes.json();
+    assert.strictEqual(studentBody.student.email, studentEmail.toLowerCase());
+    assert.strictEqual(studentBody.student.institutionId, tsecInst.id);
+
+    // 7. TSEC Registrar attempting to provision student with @student.nit.local is REJECTED
+    const invalidEmailRes = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tsecToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Cross-Tenant Student Attempt',
+        email: `sunil.${Date.now()}@student.nit.local`, // NIT domain instead of TSEC
+        rollNumber: `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`,
+        departmentId: tsecDept.id,
+        course: 'Bachelor of Engineering in Computer Engineering',
+        admissionYear: 2022,
+        graduationYear: 2026,
+        cgpa: 8.80,
+      }),
+    });
+    assert.strictEqual(invalidEmailRes.status, 400);
+    const invalidBody = await invalidEmailRes.json();
+    assert.strictEqual(invalidBody.error.code, 'INVALID_EMAIL_DOMAIN');
+
+    // 8. TSEC Registrar attempting to manipulate institution_id to NIT is REJECTED
+    const crossInstRes = await fetch(`${baseUrl}/api/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tsecToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Cross-Inst Manipulator',
+        email: `cross.${Date.now()}@student.nit.local`,
+        rollNumber: `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`,
+        institutionId: NIT_INST_ID, // Attempting to hijack NIT tenant
+        departmentId: tsecDept.id,
+        course: 'Bachelor of Engineering in Computer Engineering',
+        admissionYear: 2022,
+        graduationYear: 2026,
+      }),
+    });
+    assert.strictEqual(crossInstRes.status, 403);
+    const crossBody = await crossInstRes.json();
+    assert.strictEqual(crossBody.error.code, 'FORBIDDEN_INSTITUTION_ACCESS');
+  });
 });

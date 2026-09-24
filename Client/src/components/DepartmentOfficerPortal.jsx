@@ -218,8 +218,8 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         return;
       }
 
-      const baseDomain = user?.institutionEmailDomain || 'nit.local';
-      const studentDomain = `student.${baseDomain}`;
+      const institutionDomain = user?.institutionEmailDomain || (user?.email && user.email.includes('@') ? user.email.split('@')[1] : 'nit.local');
+      const studentDomain = `student.${institutionDomain}`;
       const fullEmail = `${cleanLocal}@${studentDomain}`.toLowerCase();
 
       await api.provisionStudent({
@@ -1140,7 +1140,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                       className="w-full px-3.5 py-2 text-xs outline-none bg-transparent font-mono-crypto"
                     />
                     <span className="px-2.5 py-2 bg-slate-100 text-slate-600 font-mono-crypto text-xs border-l border-slate-200 select-none whitespace-nowrap">
-                      @student.{user?.institutionEmailDomain || 'nit.local'}
+                      @{`student.${user?.institutionEmailDomain || (user?.email && user.email.includes('@') ? user.email.split('@')[1] : 'nit.local')}`}
                     </span>
                   </div>
                 </div>

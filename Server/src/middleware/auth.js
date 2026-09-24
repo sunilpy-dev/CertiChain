@@ -1,4 +1,4 @@
-﻿const jwt = require('jsonwebtoken');
+const jwt = require('jsonwebtoken');
 const config = require('../config/env');
 const { userRepository } = require('../repositories');
 
@@ -36,7 +36,12 @@ const authenticate = async (req, res, next) => {
       email: dbUser.email,
       role: dbUser.role,
       institutionId: dbUser.institution_id,
+      institutionName: dbUser.institution_name || null,
+      institutionEmailDomain: dbUser.institution_email_domain || null,
+      institutionWalletAddress: dbUser.institution_wallet_address || null,
       departmentId: dbUser.department_id,
+      departmentName: dbUser.department_name || null,
+      departmentCode: dbUser.department_code || null,
       fullName: dbUser.full_name,
     };
 
