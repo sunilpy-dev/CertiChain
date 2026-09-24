@@ -702,9 +702,13 @@ export const web3Service = {
       }
 
       if (safeNormalizeAddress(connectedAccount) !== safeNormalizeAddress(expected)) {
+        const authInfo = await this.checkIsAuthorizedIssuer(expected, provider).catch(() => ({ isAuthorized: false, owner: '' }));
         return {
           status: 'WALLET_MISMATCH',
           connectedAddress: connectedAccount,
+          contractOwner: authInfo.owner,
+          isContractOwner: safeNormalizeAddress(connectedAccount) === safeNormalizeAddress(authInfo.owner),
+          isAuthorizedIssuer: Boolean(authInfo.isAuthorized),
           chainId,
           rpcAvailable: true,
           message: `Connected MetaMask account (${connectedAccount.slice(0, 6)}...${connectedAccount.slice(-4)}) does not match registered institutional wallet (${expected.slice(0, 6)}...${expected.slice(-4)}).`,
@@ -837,7 +841,7 @@ export const web3Service = {
       const checksummedOwner = contractOwner ? ethers.getAddress(contractOwner) : '';
       const isOwner = safeNormalizeAddress(checksummedOwner) === safeNormalizeAddress(cleanAddress);
       return {
-        isAuthorized: Boolean(isAuthorized) || isOwner,
+        isAuthorized: Boolean(isAuthorized),
         owner: checksummedOwner,
         isOwner,
       };

@@ -148,17 +148,45 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     }
 
     try {
-      const [res, owner, connected] = await Promise.all([
-        web3Service.getInstitutionalWalletVerificationStatus(walletAddress.trim()),
+      const cleanTarget = ethers.getAddress(walletAddress.trim());
+      const [authRes, owner, connected] = await Promise.all([
+        web3Service.checkIsAuthorizedIssuer(cleanTarget),
         web3Service.getContractOwner().catch(() => ''),
         web3Service.getConnectedAccount().catch(() => ''),
       ]);
-      setContractOwner(owner || res.contractOwner || '');
-      setConnectedWallet(connected || res.connectedAddress || '');
+      const activeOwner = owner || authRes.owner || '';
+      const activeConnected = connected ? ethers.getAddress(connected) : '';
+      const isOwner = Boolean(
+        activeConnected &&
+        activeOwner &&
+        activeConnected.toLowerCase() === activeOwner.toLowerCase()
+      );
+      setContractOwner(activeOwner);
+      setConnectedWallet(activeConnected);
       setLiveWalletVerification({
-        ...res,
-        contractOwner: owner || res.contractOwner || '',
+        status: authRes.isAuthorized ? 'VERIFIED' : 'UNAUTHORIZED_ISSUER',
+        connectedAddress: activeConnected,
+        contractOwner: activeOwner,
+        isContractOwner: isOwner,
+        isAuthorizedIssuer: Boolean(authRes.isAuthorized),
+        chainId: null,
+        rpcAvailable: true,
+        message: authRes.isAuthorized
+          ? 'Institution issuer wallet is authorized on-chain.'
+          : 'Pending Platform Authorization',
       });
+
+      // Synchronize institutionAuthMap for the target institution if present
+      const matchedInst = institutions.find(
+        (i) => i.wallet_address && ethers.isAddress(i.wallet_address.trim()) &&
+               ethers.getAddress(i.wallet_address.trim()) === cleanTarget
+      );
+      if (matchedInst) {
+        setInstitutionAuthMap((prev) => ({
+          ...prev,
+          [matchedInst.id]: { isAuthorized: Boolean(authRes.isAuthorized), checked: true },
+        }));
+      }
     } catch (err) {
       setLiveWalletVerification({
         status: 'VERIFICATION_UNAVAILABLE',
@@ -178,6 +206,8 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       setFeedback({ type: 'error', message: 'Please provide a valid Ethereum wallet address to authorize.' });
       return;
     }
+
+    const cleanWallet = ethers.getAddress(walletAddress.trim());
 
     // Refresh contract owner & connected wallet to ensure accurate state
     let activeOwner = contractOwner;
@@ -206,7 +236,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     setAuthorizingWallet(true);
     try {
       setFeedback({ type: 'info', message: 'Verifying on-chain authorization state and preparing transaction in MetaMask...' });
-      const res = await web3Service.authorizeIssuerOnChain(walletAddress.trim());
+      const res = await web3Service.authorizeIssuerOnChain(cleanWallet);
       if (res.alreadyAuthorized) {
         setFeedback({
           type: 'info',
@@ -215,10 +245,11 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       } else {
         setFeedback({
           type: 'success',
-          message: `Issuer Authorized: Wallet ${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)} authorized as on-chain issuer! (Tx: ${res.transactionHash?.slice(0, 10)}...)`,
+          message: `Issuer Authorized: Wallet ${cleanWallet.slice(0, 6)}...${cleanWallet.slice(-4)} authorized as on-chain issuer! (Tx: ${res.transactionHash?.slice(0, 10)}...)`,
         });
       }
-      await checkLiveWallet(walletAddress);
+      // Re-read directly from blockchain to update state immediately
+      await checkLiveWallet(cleanWallet);
       await fetchOnChainState(institutions);
     } catch (err) {
       if (err.code === 'ALREADY_AUTHORIZED') {
@@ -226,7 +257,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
           type: 'info',
           message: 'Issuer Already Authorized: This institutional wallet is already authorized on-chain.',
         });
-        await checkLiveWallet(walletAddress);
+        await checkLiveWallet(cleanWallet);
         await fetchOnChainState(institutions);
       } else {
         setFeedback({ type: 'error', message: err.message || 'Blockchain transaction failed. Please try again.' });
@@ -342,6 +373,9 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       wallet_address: inst.wallet_address || '',
     });
     setShowInstitutionModal(true);
+    if (inst.wallet_address && ethers.isAddress(inst.wallet_address.trim())) {
+      checkLiveWallet(inst.wallet_address.trim());
+    }
   };
 
   const handleConnectWallet = async () => {
@@ -480,7 +514,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
   const handleOpenAuthorityModal = () => {
     setShowPassword(false);
     const firstInst = institutions[0];
-    const firstInstDepts = departments.filter((d) => d.institution_id === firstInst?.id);
+    const firstInstDepts = departments.filter((d) => (d.institution_id || d.institutionId) === firstInst?.id);
     setAuthorityEmailLocal('registrar');
     setAuthorityForm({
       fullName: '',
@@ -512,13 +546,31 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       }
       const finalEmail = `${cleanLocal}@${domain}`;
 
+      let targetDeptId = null;
+      if (authorityForm.role === 'DEPARTMENT_OFFICER') {
+        const availableDepts = departments.filter(
+          (d) => (d.institution_id || d.institutionId) === authorityForm.institutionId
+        );
+        targetDeptId = (authorityForm.departmentId || availableDepts[0]?.id || '').trim();
+        if (!targetDeptId) {
+          throw new Error('Department ID is required for Department Officer accounts. Please select a valid department.');
+        }
+        const matchingDept = availableDepts.find((d) => d.id === targetDeptId);
+        if (!matchingDept) {
+          throw new Error('The selected department does not belong to the selected institution.');
+        }
+      }
+
       const payload = {
         fullName: authorityForm.fullName.trim(),
         email: finalEmail,
         password: authorityForm.password,
         role: authorityForm.role,
+        roleAuthorityTier: authorityForm.role,
         institutionId: authorityForm.institutionId,
-        departmentId: authorityForm.role === 'DEPARTMENT_OFFICER' ? authorityForm.departmentId : null,
+        institution_id: authorityForm.institutionId,
+        departmentId: targetDeptId,
+        department_id: targetDeptId,
       };
 
       const res = await api.provisionAuthority(payload);
@@ -528,13 +580,15 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       });
       setShowAuthorityModal(false);
       setAuthorityEmailLocal('');
+      const defaultInst = institutions[0];
+      const defaultDepts = departments.filter((d) => (d.institution_id || d.institutionId) === defaultInst?.id);
       setAuthorityForm({
         fullName: '',
         email: '',
         password: 'Password@123',
         role: 'INSTITUTION_ADMIN',
-        institutionId: institutions[0]?.id || '',
-        departmentId: '',
+        institutionId: defaultInst?.id || '',
+        departmentId: defaultDepts[0]?.id || '',
       });
       await fetchData();
     } catch (err) {
@@ -612,7 +666,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
   };
 
   const deptsForSelectedInst = departments.filter(
-    (d) => d.institution_id === authorityForm.institutionId
+    (d) => (d.institution_id || d.institutionId) === authorityForm.institutionId
   );
 
   return (
@@ -1842,15 +1896,19 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   value={authorityForm.institutionId}
                   onChange={(e) => {
                     const newInstId = e.target.value;
-                    const instDepts = departments.filter((d) => d.institution_id === newInstId);
+                    const instDepts = departments.filter((d) => (d.institution_id || d.institutionId) === newInstId);
                     const newDeptId = instDepts[0]?.id || '';
-                    setAuthorityForm({
-                      ...authorityForm,
+                    setAuthorityForm((prev) => ({
+                      ...prev,
                       institutionId: newInstId,
                       departmentId: newDeptId,
-                    });
-                    if (authorityForm.role === 'DEPARTMENT_OFFICER' && instDepts[0]?.code) {
-                      setAuthorityEmailLocal('officer.' + instDepts[0].code.toLowerCase());
+                    }));
+                    if (authorityForm.role === 'DEPARTMENT_OFFICER') {
+                      if (instDepts[0]?.code) {
+                        setAuthorityEmailLocal('officer.' + instDepts[0].code.toLowerCase());
+                      } else {
+                        setAuthorityEmailLocal('officer');
+                      }
                     }
                   }}
                   className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none bg-white font-semibold text-slate-800"
@@ -1938,11 +1996,24 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   value={authorityForm.role}
                   onChange={(e) => {
                     const newRole = e.target.value;
-                    setAuthorityForm({ ...authorityForm, role: newRole });
+                    const instDepts = departments.filter(
+                      (d) => (d.institution_id || d.institutionId) === authorityForm.institutionId
+                    );
+                    let targetDeptId = authorityForm.departmentId;
+                    if (newRole === 'DEPARTMENT_OFFICER') {
+                      if (!targetDeptId || !instDepts.some((d) => d.id === targetDeptId)) {
+                        targetDeptId = instDepts[0]?.id || '';
+                      }
+                    }
+                    setAuthorityForm((prev) => ({
+                      ...prev,
+                      role: newRole,
+                      departmentId: targetDeptId,
+                    }));
                     if (newRole === 'INSTITUTION_ADMIN') {
                       setAuthorityEmailLocal('registrar');
                     } else if (newRole === 'DEPARTMENT_OFFICER') {
-                      const dept = deptsForSelectedInst.find((d) => d.id === authorityForm.departmentId) || deptsForSelectedInst[0];
+                      const dept = instDepts.find((d) => d.id === targetDeptId) || instDepts[0];
                       setAuthorityEmailLocal(dept?.code ? `officer.${dept.code.toLowerCase()}` : 'officer.cse');
                     }
                   }}
@@ -1961,10 +2032,10 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   {deptsForSelectedInst.length > 0 ? (
                     <select
                       required
-                      value={authorityForm.departmentId}
+                      value={authorityForm.departmentId || deptsForSelectedInst[0]?.id || ''}
                       onChange={(e) => {
                         const newDeptId = e.target.value;
-                        setAuthorityForm({ ...authorityForm, departmentId: newDeptId });
+                        setAuthorityForm((prev) => ({ ...prev, departmentId: newDeptId }));
                         const dept = deptsForSelectedInst.find((d) => d.id === newDeptId);
                         if (dept?.code) {
                           setAuthorityEmailLocal(`officer.${dept.code.toLowerCase()}`);
