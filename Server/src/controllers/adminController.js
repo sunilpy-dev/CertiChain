@@ -86,6 +86,16 @@ const adminController = {
         });
       }
 
+      const domainRegex = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$/;
+      if (!domainRegex.test(sDomain)) {
+        return res.status(400).json({
+          error: {
+            code: 'INVALID_EMAIL_DOMAIN',
+            message: 'Institution email domain must be a valid domain with at least one extension (e.g. mu.edu.local or tsec.edu.local).',
+          },
+        });
+      }
+
       const existingCode = await institutionRepository.findByCode(sCode);
       if (existingCode) {
         return res.status(409).json({
@@ -172,6 +182,18 @@ const adminController = {
 
       const rawDomain = email_domain !== undefined ? email_domain : emailDomain;
       const normalizedDomain = rawDomain !== undefined ? normalizeEmailDomain(rawDomain) : undefined;
+
+      if (normalizedDomain !== undefined && normalizedDomain !== null) {
+        const domainRegex = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$/;
+        if (!domainRegex.test(normalizedDomain)) {
+          return res.status(400).json({
+            error: {
+              code: 'INVALID_EMAIL_DOMAIN',
+              message: 'Institution email domain must be a valid domain with at least one extension (e.g. mu.edu.local or tsec.edu.local).',
+            },
+          });
+        }
+      }
 
       const updated = await institutionRepository.update(id, {
         name: name !== undefined ? name.trim() : undefined,
@@ -354,10 +376,16 @@ const adminController = {
         });
       }
 
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!sEmail || !emailRegex.test(sEmail)) {
+      if (!sEmail) {
         return res.status(400).json({
-          error: { code: 'VALIDATION_ERROR', message: 'A valid email address is required.' },
+          error: { code: 'VALIDATION_ERROR', message: 'Email address is required.' },
+        });
+      }
+
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(sEmail)) {
+        return res.status(400).json({
+          error: { code: 'INVALID_EMAIL_FORMAT', message: 'Enter a valid institutional email address.' },
         });
       }
 
@@ -403,16 +431,31 @@ const adminController = {
         }
 
         // Institutional Email Domain Enforcement
-        if (inst.email_domain) {
-          const expectedDomain = '@' + inst.email_domain.toLowerCase();
-          if (!sEmail.endsWith(expectedDomain)) {
-            return res.status(400).json({
-              error: {
-                code: 'INVALID_EMAIL_DOMAIN',
-                message: `Registrar email "${sEmail}" does not match the institution domain "${expectedDomain}".`,
-              },
-            });
-          }
+        if (!inst.email_domain) {
+          return res.status(400).json({
+            error: {
+              code: 'MISSING_INSTITUTION_DOMAIN',
+              message: `Institution "${inst.name}" does not have a configured email domain.`,
+            },
+          });
+        }
+        const expectedDomain = '@' + inst.email_domain.toLowerCase();
+        if (!sEmail.endsWith(expectedDomain)) {
+          return res.status(400).json({
+            error: {
+              code: 'INVALID_EMAIL_DOMAIN',
+              message: `Registrar email "${sEmail}" does not match the institution domain "${expectedDomain}".`,
+            },
+          });
+        }
+        const localPart = sEmail.slice(0, -expectedDomain.length);
+        if (!/^[a-zA-Z0-9._-]+$/.test(localPart)) {
+          return res.status(400).json({
+            error: {
+              code: 'INVALID_EMAIL_FORMAT',
+              message: 'Enter a valid institutional email address.',
+            },
+          });
         }
 
         // Registrar manages the whole institution -> department_id MUST be null
@@ -443,16 +486,31 @@ const adminController = {
         }
 
         // Institutional Email Domain Enforcement
-        if (inst.email_domain) {
-          const expectedDomain = '@' + inst.email_domain.toLowerCase();
-          if (!sEmail.endsWith(expectedDomain)) {
-            return res.status(400).json({
-              error: {
-                code: 'INVALID_EMAIL_DOMAIN',
-                message: `Department Officer email "${sEmail}" does not match the institution domain "${expectedDomain}".`,
-              },
-            });
-          }
+        if (!inst.email_domain) {
+          return res.status(400).json({
+            error: {
+              code: 'MISSING_INSTITUTION_DOMAIN',
+              message: `Institution "${inst.name}" does not have a configured email domain.`,
+            },
+          });
+        }
+        const deptExpectedDomain = '@' + inst.email_domain.toLowerCase();
+        if (!sEmail.endsWith(deptExpectedDomain)) {
+          return res.status(400).json({
+            error: {
+              code: 'INVALID_EMAIL_DOMAIN',
+              message: `Department Officer email "${sEmail}" does not match the institution domain "${deptExpectedDomain}".`,
+            },
+          });
+        }
+        const deptLocalPart = sEmail.slice(0, -deptExpectedDomain.length);
+        if (!/^[a-zA-Z0-9._-]+$/.test(deptLocalPart)) {
+          return res.status(400).json({
+            error: {
+              code: 'INVALID_EMAIL_FORMAT',
+              message: 'Enter a valid institutional email address.',
+            },
+          });
         }
 
         const dept = await departmentRepository.findById(targetDepartmentId);

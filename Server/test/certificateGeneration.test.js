@@ -33,7 +33,7 @@ test.before(async () => {
   // Ensure secondary institution, admin and student 2 exist in DB for test suite
   await db.query(`
     INSERT INTO institutions (id, name, code, address, wallet_address)
-    VALUES ('a0000000-0000-0000-0000-000000000002', 'IIT Bombay', 'IITB-001', 'Powai, Mumbai', '0x70997970C51812dc3A010C7d01b50e0d17dc79C8')
+    VALUES ('a0000000-0000-0000-0000-000000000002', 'IIT Bombay', 'IITB-001', 'Powai, Mumbai', '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC')
     ON CONFLICT (code) DO NOTHING;
   `);
 

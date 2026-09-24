@@ -99,12 +99,35 @@ const certificateService = {
       const studentName = studentUser?.full_name || request.student_name;
       const rollNumber = studentProfile?.roll_number || request.roll_number;
       const course = studentProfile?.course || request.course;
-      const departmentName = request.department_name;
-      const institutionName = request.institution_name || 'National Institute of Technology';
+      let institutionName = request.institution_name;
+      if (!institutionName && request.institution_id) {
+        const instRec = await institutionRepository.findById(request.institution_id);
+        institutionName = instRec?.name;
+      }
+      if (!institutionName) {
+        institutionName = 'National Institute of Technology';
+      }
+
+      let registrarName = request.approved_by_name;
+      if (!registrarName && user && user.role === 'INSTITUTION_ADMIN' && user.fullName) {
+        registrarName = user.fullName;
+      }
+      if (!registrarName && request.institution_id) {
+        const instUsers = await userRepository.findByInstitutionId(request.institution_id);
+        const regUser = instUsers.find((u) => u.role === 'INSTITUTION_ADMIN');
+        if (regUser) {
+          registrarName = regUser.full_name;
+        }
+      }
+      if (!registrarName) {
+        registrarName = 'Dr. Rajesh K. Verma';
+      }
+
       const graduationYear = studentProfile?.graduation_year || request.graduation_year || 2026;
       const admissionYear = studentProfile?.admission_year || (graduationYear - 4);
       const cgpa = studentProfile?.cgpa || request.cgpa;
       const grade = studentProfile?.grade || request.grade;
+      const departmentName = request.department_name || studentProfile?.department_name || request.department || 'Computer Engineering';
 
       // Render standardized PDF document
       const issueDate = new Date();
@@ -121,6 +144,7 @@ const certificateService = {
         grade,
         issueDate,
         issuingAuthority: 'Office of the Registrar',
+        registrarName,
         verificationUrl,
       });
 

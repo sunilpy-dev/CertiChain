@@ -83,13 +83,27 @@ const authService = {
     // 2.1 Institutional Domain Enforcement
     if (institutionId) {
       const inst = await institutionRepository.findById(institutionId);
-      if (inst && inst.email_domain) {
+      if (inst) {
+        if (!inst.email_domain) {
+          const err = new Error(`Institution "${inst.name}" has no configured email domain.`);
+          err.statusCode = 400;
+          err.code = 'MISSING_INSTITUTION_DOMAIN';
+          throw err;
+        }
         const studentDomain = `student.${inst.email_domain.toLowerCase()}`;
         const expectedDomain = '@' + studentDomain;
-        if (!email.trim().toLowerCase().endsWith(expectedDomain)) {
+        const normalizedEmail = email.trim().toLowerCase();
+        if (!normalizedEmail.endsWith(expectedDomain)) {
           const err = new Error(`Email address does not match the institution student domain "${expectedDomain}".`);
           err.statusCode = 400;
           err.code = 'INVALID_EMAIL_DOMAIN';
+          throw err;
+        }
+        const localPart = normalizedEmail.slice(0, -expectedDomain.length);
+        if (!/^[a-zA-Z0-9._-]+$/.test(localPart)) {
+          const err = new Error('Enter a valid institutional email address.');
+          err.statusCode = 400;
+          err.code = 'INVALID_EMAIL_FORMAT';
           throw err;
         }
       }

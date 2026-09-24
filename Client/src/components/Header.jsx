@@ -47,7 +47,7 @@ export const Header = ({ user, serverStatus, onOpenMobileMenu }) => {
                 </span>
               </div>
               <p className="text-[10px] text-slate-500 leading-tight hidden md:block truncate">
-                National Institute of Technology • Blockchain Credential Verification
+                {user?.institutionName ? `${user.institutionName} • Academic Verification` : 'Decentralized Academic Credential Verification'}
               </p>
             </div>
           </div>

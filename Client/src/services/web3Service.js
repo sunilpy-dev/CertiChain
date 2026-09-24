@@ -76,11 +76,50 @@ export const formatWeb3Error = (error) => {
     rawMsg.includes('ACTION_REJECTED') ||
     rawMsg.includes('rejected by user')
   ) {
-    const err = new Error('The blockchain transaction was cancelled in MetaMask.');
+    const err = new Error('Transaction cancelled in MetaMask.');
     err.name = 'Web3Error';
     err.code = 'USER_REJECTED_TRANSACTION';
     err.title = 'Transaction Cancelled';
     err.instruction = 'You can re-initiate the transaction in MetaMask whenever you are ready.';
+    return err;
+  }
+
+  // 1b. Already Authorized
+  if (rawMsg.includes('Already authorized') || rawMsg.includes('CertiChain: Already authorized')) {
+    const err = new Error('This issuer wallet is already authorized.');
+    err.name = 'Web3Error';
+    err.code = 'ALREADY_AUTHORIZED';
+    err.title = 'Issuer Already Authorized';
+    err.instruction = 'This institutional wallet is already authorized on-chain.';
+    return err;
+  }
+
+  // 1c. Not Contract Owner / Ownable Unauthorized
+  if (
+    rawCode === 'NOT_CONTRACT_OWNER' ||
+    rawMsg.includes('OwnableUnauthorizedAccount') ||
+    rawMsg.includes('caller is not the owner') ||
+    rawMsg.includes('not the smart-contract owner')
+  ) {
+    const err = new Error('This MetaMask account is not the smart-contract owner. Switch to the contract owner account.');
+    err.name = 'Web3Error';
+    err.code = 'NOT_CONTRACT_OWNER';
+    err.title = 'Unauthorized Account';
+    err.instruction = 'Switch MetaMask to the smart-contract owner account.';
+    return err;
+  }
+
+  // 1d. Insufficient funds for gas
+  if (
+    rawCode === 'INSUFFICIENT_FUNDS' ||
+    rawMsg.toLowerCase().includes('insufficient funds') ||
+    rawMsg.toLowerCase().includes('exceeds balance')
+  ) {
+    const err = new Error('The connected wallet does not have enough test ETH to pay gas.');
+    err.name = 'Web3Error';
+    err.code = 'INSUFFICIENT_FUNDS';
+    err.title = 'Insufficient Funds';
+    err.instruction = 'Ensure your MetaMask account has sufficient test ETH to cover gas fees.';
     return err;
   }
 
@@ -96,7 +135,7 @@ export const formatWeb3Error = (error) => {
 
   // 3. Network mismatch
   if (rawCode === 'NETWORK_MISMATCH' || rawMsg.includes('network mismatch') || rawMsg.includes('Chain ID')) {
-    const err = new Error(`MetaMask is connected to an unsupported network. Please switch to Hardhat Local Node (Chain ID ${HARDHAT_CHAIN_ID}).`);
+    const err = new Error('MetaMask is connected to the wrong network. Switch to CertiChain Hardhat Local.');
     err.name = 'Web3Error';
     err.code = 'NETWORK_MISMATCH';
     err.title = 'Network Mismatch';
@@ -106,7 +145,7 @@ export const formatWeb3Error = (error) => {
 
   // 4. Institutional Wallet Mismatch
   if (rawCode === 'WALLET_MISMATCH' || rawMsg.includes('does not match registered institutional wallet') || rawMsg.includes('institutional issuer address')) {
-    const err = new Error(error.message || 'The connected MetaMask account does not match the registered institutional issuer address.');
+    const err = new Error("The connected wallet does not match this institution's registered issuer wallet.");
     err.name = 'Web3Error';
     err.code = 'WALLET_MISMATCH';
     err.title = 'Institutional Wallet Mismatch';
@@ -227,14 +266,8 @@ export const formatWeb3Error = (error) => {
   }
 
   // 11. Generic Transaction / Revert Fallback
-  let sanitized = rawMsg;
-  if (sanitized.includes('chrome-extension://') || sanitized.includes('moz-extension://')) {
-    sanitized = 'The blockchain transaction failed due to a browser extension or RPC connection error.';
-  } else if (sanitized.length > 200 || sanitized.includes('\n')) {
-    sanitized = sanitized.split('\n')[0].substring(0, 180);
-  }
-
-  const fallbackErr = new Error(sanitized || 'The blockchain transaction could not be completed.');
+  console.error('[Web3 Technical Error]:', error);
+  const fallbackErr = new Error('Blockchain transaction failed. Please try again.');
   fallbackErr.name = 'Web3Error';
   fallbackErr.code = 'TRANSACTION_FAILED';
   fallbackErr.title = 'Transaction Failed';
@@ -713,24 +746,191 @@ export const web3Service = {
         };
       }
 
+      // Check on-chain authorized issuer status and contract owner
+      const authInfo = await this.checkIsAuthorizedIssuer(expected, provider);
+      const isContractOwner = safeNormalizeAddress(connectedAccount) === safeNormalizeAddress(authInfo.owner);
+
+      if (!authInfo.isAuthorized) {
+        return {
+          status: 'UNAUTHORIZED_ISSUER',
+          connectedAddress: connectedAccount,
+          contractOwner: authInfo.owner,
+          isContractOwner,
+          chainId,
+          rpcAvailable: true,
+          contractAvailable: true,
+          isAuthorizedIssuer: false,
+          message: `Connected wallet matches registered institutional wallet, but is NOT authorized on the smart contract. Please contact the Platform Administrator to authorize this wallet on-chain.`,
+        };
+      }
+
       return {
         status: 'VERIFIED',
         connectedAddress: connectedAccount,
+        contractOwner: authInfo.owner,
+        isContractOwner,
         chainId,
         rpcAvailable: true,
         contractAvailable: true,
-        message: 'Connected MetaMask account matches registered institutional issuer wallet on Hardhat network.',
+        isAuthorizedIssuer: true,
+        message: 'Connected MetaMask account matches registered institutional issuer wallet and is authorized on the smart contract.',
       };
     } catch (err) {
       return {
         status: 'VERIFICATION_UNAVAILABLE',
         connectedAddress: null,
+        contractOwner: '',
+        isContractOwner: false,
         chainId: null,
         rpcAvailable: false,
         contractAvailable: false,
         message: err.message || 'Verification unavailable.',
       };
     }
+  },
+
+  /**
+   * Fetch the current smart contract owner directly from the blockchain
+   * @param {ethers.Provider} [customProvider]
+   * @returns {Promise<string>}
+   */
+  async getContractOwner(customProvider = null) {
+    try {
+      const provider =
+        customProvider ||
+        (this.isMetaMaskAvailable()
+          ? new ethers.BrowserProvider(window.ethereum)
+          : new ethers.JsonRpcProvider(HARDHAT_NETWORK_PARAMS.rpcUrls[0]));
+      const contract = this.getContract(provider);
+      const owner = await contract.owner();
+      return owner ? ethers.getAddress(owner) : '';
+    } catch (err) {
+      console.error('Error fetching contract owner on-chain:', err);
+      return '';
+    }
+  },
+
+  /**
+   * Check if a wallet address is authorized as an issuer on the deployed smart contract
+   * @param {string} walletAddress
+   * @param {ethers.Provider} [customProvider]
+   * @returns {Promise<{ isAuthorized: boolean, owner: string, isOwner: boolean }>}
+   */
+  async checkIsAuthorizedIssuer(walletAddress, customProvider = null) {
+    if (!walletAddress || !ethers.isAddress(walletAddress.trim())) {
+      return { isAuthorized: false, owner: '', isOwner: false };
+    }
+    const cleanAddress = ethers.getAddress(walletAddress.trim());
+    try {
+      const provider =
+        customProvider ||
+        (this.isMetaMaskAvailable()
+          ? new ethers.BrowserProvider(window.ethereum)
+          : new ethers.JsonRpcProvider(HARDHAT_NETWORK_PARAMS.rpcUrls[0]));
+
+      const contract = this.getContract(provider);
+      const [isAuthorized, contractOwner] = await Promise.all([
+        contract.authorizedIssuers(cleanAddress).catch(() => false),
+        contract.owner().catch(() => ''),
+      ]);
+
+      const checksummedOwner = contractOwner ? ethers.getAddress(contractOwner) : '';
+      const isOwner = safeNormalizeAddress(checksummedOwner) === safeNormalizeAddress(cleanAddress);
+      return {
+        isAuthorized: Boolean(isAuthorized) || isOwner,
+        owner: checksummedOwner,
+        isOwner,
+      };
+    } catch (err) {
+      console.error('Error checking isAuthorizedIssuer on-chain:', err);
+      return { isAuthorized: false, owner: '', isOwner: false };
+    }
+  },
+
+  /**
+   * Authorize an institution issuer wallet on-chain (Contract Owner / Platform Admin only)
+   * @param {string} issuerAddress
+   * @returns {Promise<{ transactionHash: string, blockNumber: number, issuerAddress: string, isAuthorized: boolean }>}
+   */
+  async authorizeIssuerOnChain(issuerAddress) {
+    if (!issuerAddress || !ethers.isAddress(issuerAddress.trim())) {
+      const error = new Error('A valid Ethereum wallet address is required.');
+      error.code = 'INVALID_WALLET_ADDRESS';
+      throw error;
+    }
+    const cleanAddress = ethers.getAddress(issuerAddress.trim());
+    const { provider, signer, address } = await this.connectWallet();
+    await this.ensureCorrectNetwork(provider);
+
+    const contract = this.getContract(signer);
+    const contractOwner = await contract.owner();
+    const cleanOwner = ethers.getAddress(contractOwner);
+    const cleanSigner = ethers.getAddress(address);
+
+    if (safeNormalizeAddress(cleanSigner) !== safeNormalizeAddress(cleanOwner)) {
+      const error = new Error(
+        `Wrong Wallet for Platform Authorization. Authorization must be performed using the CertiChain smart-contract owner wallet (${cleanOwner.slice(0, 6)}...${cleanOwner.slice(-4)}). Your connected wallet is ${cleanSigner.slice(0, 6)}...${cleanSigner.slice(-4)}. Switch to the contract owner account in MetaMask and click Connect & Verify again.`
+      );
+      error.code = 'NOT_CONTRACT_OWNER';
+      error.connectedWallet = cleanSigner;
+      error.requiredOwner = cleanOwner;
+      throw error;
+    }
+
+    // Pre-flight check: if already authorized on-chain, do NOT send another transaction
+    const alreadyAuthorized = await contract.authorizedIssuers(cleanAddress);
+    if (alreadyAuthorized) {
+      return {
+        alreadyAuthorized: true,
+        transactionHash: null,
+        blockNumber: null,
+        issuerAddress: cleanAddress,
+        isAuthorized: true,
+        message: 'This institutional wallet is already authorized on-chain.',
+      };
+    }
+
+    let tx;
+    try {
+      tx = await contract.authorizeIssuer(cleanAddress);
+    } catch (err) {
+      const raw = String(err.reason || err.message || '');
+      if (raw.includes('Already authorized')) {
+        return {
+          alreadyAuthorized: true,
+          transactionHash: null,
+          blockNumber: null,
+          issuerAddress: cleanAddress,
+          isAuthorized: true,
+          message: 'This institutional wallet is already authorized on-chain.',
+        };
+      }
+      throw formatWeb3Error(err);
+    }
+
+    const receipt = await tx.wait(1);
+
+    // Re-verify on-chain state with small controlled retry to guarantee block state propagation
+    let isNowAuthorized = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      isNowAuthorized = await contract.authorizedIssuers(cleanAddress);
+      if (isNowAuthorized) break;
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+
+    if (!isNowAuthorized) {
+      const error = new Error('The blockchain transaction succeeded, but the issuer authorization could not be verified on the ledger.');
+      error.code = 'AUTHORIZATION_UNVERIFIED';
+      throw error;
+    }
+
+    return {
+      alreadyAuthorized: false,
+      transactionHash: receipt.hash || tx.hash,
+      blockNumber: Number(receipt.blockNumber),
+      issuerAddress: cleanAddress,
+      isAuthorized: true,
+    };
   },
 
   /**

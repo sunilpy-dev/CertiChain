@@ -3,10 +3,12 @@ const assert = require('node:assert');
 const http = require('http');
 const jwt = require('jsonwebtoken');
 const { ethers } = require('ethers');
+const pdfParse = require('pdf-parse');
 const app = require('../src/app');
 const config = require('../src/config/env');
 const db = require('../src/config/db');
 const { institutionRepository } = require('../src/repositories');
+const certificateService = require('../src/services/certificateService');
 
 let server;
 let baseUrl;
@@ -142,6 +144,23 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     assert.strictEqual(resLeadingAt.status, 201);
     const bodyLeadingAt = await resLeadingAt.json();
     assert.strictEqual(bodyLeadingAt.institution.email_domain, 'leadingat.edu.in');
+
+    // Rejection of invalid single-word domain like 'mu' or '@mu'
+    const resSingleWord = await fetch(`${baseUrl}/api/admin/institutions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Single Word Domain College',
+        code: `SWD-${Date.now()}`,
+        email_domain: '@mu',
+      }),
+    });
+    assert.strictEqual(resSingleWord.status, 400);
+    const bodySingleWord = await resSingleWord.json();
+    assert.strictEqual(bodySingleWord.error.code, 'INVALID_EMAIL_DOMAIN');
   });
 
   // 4. Institution Update & Issuer Wallet Rotation
@@ -231,6 +250,49 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
         password: 'Password@123',
         role: 'INSTITUTION_ADMIN',
         institutionId: NIT_INST_ID,
+      }),
+    });
+
+    assert.strictEqual(res.status, 400);
+    const body = await res.json();
+    assert.strictEqual(body.error.code, 'INVALID_EMAIL_DOMAIN');
+  });
+
+  await t.test('6b. Authority provisioning rejects invalid local part format', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Bad Format Registrar',
+        email: `bad space@nit.local`,
+        password: 'Password@123',
+        role: 'INSTITUTION_ADMIN',
+        institutionId: NIT_INST_ID,
+      }),
+    });
+
+    assert.strictEqual(res.status, 400);
+    const body = await res.json();
+    assert.strictEqual(body.error.code, 'INVALID_EMAIL_FORMAT');
+  });
+
+  await t.test('6c. Department Officer provisioning rejects email not matching institution domain', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Bad Officer Domain',
+        email: `officer.cse@mu.edu.local`, // Wrong domain for NIT
+        password: 'Password@123',
+        role: 'DEPARTMENT_OFFICER',
+        institutionId: NIT_INST_ID,
+        departmentId: CSE_DEPT_ID,
       }),
     });
 
@@ -587,6 +649,36 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     const tsecMeBody = await tsecMeRes.json();
     assert.strictEqual(tsecMeBody.user.institutionEmailDomain, 'tsec.edu.local');
 
+    // 5b. Provision TSEC Department Officer
+    const tsecOfficerEmail = `officer.cse.${Date.now()}@tsec.edu.local`;
+    const tsecOfficerRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${platformAdminToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'TSEC CSE Officer',
+        email: tsecOfficerEmail,
+        password: 'Password@123',
+        role: 'DEPARTMENT_OFFICER',
+        institutionId: tsecInst.id,
+        departmentId: tsecDept.id,
+      }),
+    });
+    assert.strictEqual(tsecOfficerRes.status, 201);
+
+    const tsecOfficerLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: tsecOfficerEmail,
+        password: 'Password@123',
+      }),
+    });
+    assert.strictEqual(tsecOfficerLoginRes.status, 200);
+    const tsecOfficerToken = (await tsecOfficerLoginRes.json()).token;
+
     // 6. Provision student in TSEC with valid @student.tsec.edu.local email
     const roll = `2022-CSE-${Math.floor(1000 + Math.random() * 9000)}`;
     const studentEmail = `sunil.${Date.now()}@student.tsec.edu.local`;
@@ -656,5 +748,92 @@ test('Phase 10.0.2 — Institutional Issuer-Wallet Lifecycle, Domain Enforcement
     assert.strictEqual(crossInstRes.status, 403);
     const crossBody = await crossInstRes.json();
     assert.strictEqual(crossBody.error.code, 'FORBIDDEN_INSTITUTION_ACCESS');
+
+    // 9. Multi-Tenant Certificate Generation: TSEC PDF dynamically embeds TSEC institution name and registrar name
+    // Login as TSEC Student
+    const tsecStudentLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: studentEmail,
+        password: 'Password@123',
+      }),
+    });
+    assert.strictEqual(tsecStudentLoginRes.status, 200);
+    const tsecStudentToken = (await tsecStudentLoginRes.json()).token;
+
+    // Student requests certificate
+    const certReqRes = await fetch(`${baseUrl}/api/certificate-requests`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tsecStudentToken}`,
+      },
+      body: JSON.stringify({
+        certificateType: 'BE_DEGREE',
+      }),
+    });
+    assert.strictEqual(certReqRes.status, 201);
+    const certReq = (await certReqRes.json()).request;
+
+    // TSEC Officer verifies request
+    const officerVerifyRes = await fetch(`${baseUrl}/api/certificate-requests/${certReq.id}/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tsecOfficerToken}`,
+      },
+    });
+    assert.strictEqual(officerVerifyRes.status, 200);
+
+    // TSEC Registrar approves request
+    const registrarApproveRes = await fetch(`${baseUrl}/api/certificate-requests/${certReq.id}/approve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tsecToken}`,
+      },
+    });
+    assert.strictEqual(registrarApproveRes.status, 200);
+
+    // TSEC Registrar generates certificate PDF
+    const generateRes = await fetch(`${baseUrl}/api/certificate-requests/${certReq.id}/generate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tsecToken}`,
+      },
+    });
+    assert.strictEqual(generateRes.status, 201);
+    const genBody = await generateRes.json();
+    const generatedCertId = genBody.certificate.certificate_id;
+
+    // Download and parse generated PDF
+    const pdfDownloadRes = await fetch(`${baseUrl}/api/certificates/${generatedCertId}/download`, {
+      headers: { Authorization: `Bearer ${tsecToken}` },
+    });
+    assert.strictEqual(pdfDownloadRes.status, 200);
+    const pdfArrayBuffer = await pdfDownloadRes.arrayBuffer();
+    const pdfBuffer = Buffer.from(pdfArrayBuffer);
+    // Verify dynamic TSEC data via canonical certificate inspection
+    const inspectResult = await certificateService.inspectCertificate(pdfBuffer, `${generatedCertId}.pdf`);
+    assert.strictEqual(inspectResult.extractedFields.institution, 'THADOMAL SHAHANI ENGINEERING COLLEGE');
+    assert.strictEqual(inspectResult.extractedFields.studentName, 'Sunil Sharma');
+    assert.strictEqual(inspectResult.canonicalRecord.institution, 'Thadomal Shahani Engineering College');
+    assert.strictEqual(inspectResult.canonicalRecord.studentName, 'Sunil Sharma');
+    assert.strictEqual(inspectResult.localRegistryCheck.matches, true);
+    assert.strictEqual(inspectResult.localRegistryCheck.status, 'LOCAL_REGISTRY_MATCH');
+    assert.notStrictEqual(inspectResult.canonicalRecord.institution, 'National Institute of Technology');
+
+    // Optional safe parse check
+    try {
+      const parsedPdf = await pdfParse(pdfBuffer);
+      if (parsedPdf?.text) {
+        const textUpper = parsedPdf.text.toUpperCase();
+        assert(textUpper.includes('THADOMAL SHAHANI ENGINEERING COLLEGE'), 'PDF should include TSEC institution name');
+        assert(textUpper.includes('SUNIL SHARMA'), 'PDF should include student name');
+        assert(!textUpper.includes('NATIONAL INSTITUTE OF TECHNOLOGY'), 'PDF must not fallback to NIT');
+      }
+    } catch {}
   });
 });

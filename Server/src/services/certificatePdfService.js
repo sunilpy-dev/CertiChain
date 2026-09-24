@@ -21,6 +21,7 @@ const certificatePdfService = {
       grade,
       issueDate = new Date(),
       issuingAuthority = 'Office of the Registrar',
+      registrarName,
       verificationUrl,
     } = data;
 
@@ -232,7 +233,12 @@ const certificatePdfService = {
       : String(issueDate);
 
     // Authorized Registrar Digital Signature (Stylized script)
-    page.drawText('Dr. Rajesh K. Verma', {
+    const rawRegistrar = (registrarName || 'Dr. Rajesh K. Verma').trim();
+    const signatoryText = rawRegistrar.startsWith('Dr.') || rawRegistrar.startsWith('Prof.')
+      ? rawRegistrar
+      : `Dr. ${rawRegistrar}`;
+
+    page.drawText(signatoryText, {
       x: 88,
       y: 145,
       size: 19,

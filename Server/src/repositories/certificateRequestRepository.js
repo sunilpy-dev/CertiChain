@@ -9,6 +9,7 @@ const certificateRequestRepository = {
              u.full_name AS student_name, u.email AS student_email,
              d.name AS department_name, d.code AS department_code,
              i.name AS institution_name,
+             approver.full_name AS approved_by_name,
              c.certificate_id AS issued_certificate_id,
              c.status AS certificate_status,
              c.issued_at,
@@ -19,6 +20,7 @@ const certificateRequestRepository = {
       JOIN users u ON sp.user_id = u.id
       JOIN departments d ON cr.department_id = d.id
       JOIN institutions i ON sp.institution_id = i.id
+      LEFT JOIN users approver ON cr.approved_by = approver.id
       LEFT JOIN certificates c ON cr.certificate_id = c.id
       WHERE cr.id = $1;
     `;

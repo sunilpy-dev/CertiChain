@@ -81,19 +81,65 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
   });
   const [actionLoading, setActionLoading] = useState(false);
   const [walletConnecting, setWalletConnecting] = useState(false);
+  const [authorizingWallet, setAuthorizingWallet] = useState(false);
+  const [contractOwner, setContractOwner] = useState('');
+  const [connectedWallet, setConnectedWallet] = useState('');
+  const [institutionAuthMap, setInstitutionAuthMap] = useState({});
   const [liveWalletVerification, setLiveWalletVerification] = useState({
-    status: 'UNCHECKED', // 'UNCHECKED' | 'NOT_CONFIGURED' | 'VERIFIED' | 'WALLET_MISMATCH' | 'NETWORK_MISMATCH' | 'VERIFICATION_UNAVAILABLE'
+    status: 'UNCHECKED', // 'UNCHECKED' | 'NOT_CONFIGURED' | 'VERIFIED' | 'UNAUTHORIZED_ISSUER' | 'WALLET_MISMATCH' | 'NETWORK_MISMATCH' | 'VERIFICATION_UNAVAILABLE'
     connectedAddress: null,
+    contractOwner: '',
+    isContractOwner: false,
+    isAuthorizedIssuer: false,
     chainId: null,
     rpcAvailable: false,
     message: '',
   });
+
+  const isOwnerVerified = Boolean(
+    connectedWallet &&
+      contractOwner &&
+      connectedWallet.trim().toLowerCase() === contractOwner.trim().toLowerCase()
+  );
+
+  const fetchOnChainState = async (insts = institutions) => {
+    try {
+      const [owner, connected] = await Promise.all([
+        web3Service.getContractOwner().catch(() => ''),
+        web3Service.getConnectedAccount().catch(() => ''),
+      ]);
+      setContractOwner(owner || '');
+      setConnectedWallet(connected || '');
+
+      if (insts && insts.length > 0) {
+        const authResults = {};
+        await Promise.all(
+          insts.map(async (inst) => {
+            if (inst.wallet_address && ethers.isAddress(inst.wallet_address.trim())) {
+              const res = await web3Service
+                .checkIsAuthorizedIssuer(inst.wallet_address.trim())
+                .catch(() => ({ isAuthorized: false, owner: '' }));
+              authResults[inst.id] = { isAuthorized: Boolean(res.isAuthorized), checked: true };
+            } else {
+              authResults[inst.id] = { isAuthorized: false, checked: false };
+            }
+          })
+        );
+        setInstitutionAuthMap(authResults);
+      }
+    } catch (err) {
+      console.error('Error fetching on-chain state in PlatformAdminPortal:', err);
+    }
+  };
 
   const checkLiveWallet = async (walletAddress) => {
     if (!walletAddress || !ethers.isAddress(walletAddress.trim())) {
       setLiveWalletVerification({
         status: 'NOT_CONFIGURED',
         connectedAddress: null,
+        contractOwner: '',
+        isContractOwner: false,
+        isAuthorizedIssuer: false,
         chainId: null,
         rpcAvailable: false,
         message: 'No valid EVM address configured.',
@@ -102,16 +148,91 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     }
 
     try {
-      const res = await web3Service.getInstitutionalWalletVerificationStatus(walletAddress.trim());
-      setLiveWalletVerification(res);
+      const [res, owner, connected] = await Promise.all([
+        web3Service.getInstitutionalWalletVerificationStatus(walletAddress.trim()),
+        web3Service.getContractOwner().catch(() => ''),
+        web3Service.getConnectedAccount().catch(() => ''),
+      ]);
+      setContractOwner(owner || res.contractOwner || '');
+      setConnectedWallet(connected || res.connectedAddress || '');
+      setLiveWalletVerification({
+        ...res,
+        contractOwner: owner || res.contractOwner || '',
+      });
     } catch (err) {
       setLiveWalletVerification({
         status: 'VERIFICATION_UNAVAILABLE',
         connectedAddress: null,
+        contractOwner: '',
+        isContractOwner: false,
+        isAuthorizedIssuer: false,
         chainId: null,
         rpcAvailable: false,
         message: err.message || 'Verification unavailable.',
       });
+    }
+  };
+
+  const handleAuthorizeIssuer = async (walletAddress) => {
+    if (!walletAddress || !ethers.isAddress(walletAddress.trim())) {
+      setFeedback({ type: 'error', message: 'Please provide a valid Ethereum wallet address to authorize.' });
+      return;
+    }
+
+    // Refresh contract owner & connected wallet to ensure accurate state
+    let activeOwner = contractOwner;
+    let activeConnected = connectedWallet;
+    try {
+      activeOwner = await web3Service.getContractOwner();
+      activeConnected = await web3Service.getConnectedAccount();
+      setContractOwner(activeOwner);
+      setConnectedWallet(activeConnected);
+    } catch {
+      // use current state
+    }
+
+    if (
+      !activeConnected ||
+      !activeOwner ||
+      activeConnected.trim().toLowerCase() !== activeOwner.trim().toLowerCase()
+    ) {
+      setFeedback({
+        type: 'error',
+        message: `Wrong Wallet for Platform Authorization. Authorization must be performed using the CertiChain smart-contract owner wallet (${activeOwner || 'Contract Owner'}). Your connected wallet is ${activeConnected || 'None'}.`,
+      });
+      return;
+    }
+
+    setAuthorizingWallet(true);
+    try {
+      setFeedback({ type: 'info', message: 'Verifying on-chain authorization state and preparing transaction in MetaMask...' });
+      const res = await web3Service.authorizeIssuerOnChain(walletAddress.trim());
+      if (res.alreadyAuthorized) {
+        setFeedback({
+          type: 'info',
+          message: 'Issuer Already Authorized: This institutional wallet is already authorized on-chain.',
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          message: `Issuer Authorized: Wallet ${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)} authorized as on-chain issuer! (Tx: ${res.transactionHash?.slice(0, 10)}...)`,
+        });
+      }
+      await checkLiveWallet(walletAddress);
+      await fetchOnChainState(institutions);
+    } catch (err) {
+      if (err.code === 'ALREADY_AUTHORIZED') {
+        setFeedback({
+          type: 'info',
+          message: 'Issuer Already Authorized: This institutional wallet is already authorized on-chain.',
+        });
+        await checkLiveWallet(walletAddress);
+        await fetchOnChainState(institutions);
+      } else {
+        setFeedback({ type: 'error', message: err.message || 'Blockchain transaction failed. Please try again.' });
+      }
+    } finally {
+      setAuthorizingWallet(false);
     }
   };
 
@@ -123,6 +244,9 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
       setLiveWalletVerification({
         status: 'NOT_CONFIGURED',
         connectedAddress: null,
+        contractOwner: '',
+        isContractOwner: false,
+        isAuthorizedIssuer: false,
         chainId: null,
         rpcAvailable: false,
         message: 'No wallet address configured.',
@@ -132,23 +256,27 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
 
   // Listen to MetaMask account/chain changes
   useEffect(() => {
-    const unsubAccounts = web3Service.onAccountsChanged(() => {
+    const unsubAccounts = web3Service.onAccountsChanged((accounts) => {
+      const active = accounts && accounts[0] ? ethers.getAddress(accounts[0]) : '';
+      setConnectedWallet(active);
       if (showInstitutionModal && institutionForm.wallet_address) {
         checkLiveWallet(institutionForm.wallet_address);
       }
+      fetchOnChainState(institutions);
     });
 
     const unsubChain = web3Service.onChainChanged(() => {
       if (showInstitutionModal && institutionForm.wallet_address) {
         checkLiveWallet(institutionForm.wallet_address);
       }
+      fetchOnChainState(institutions);
     });
 
     return () => {
       unsubAccounts();
       unsubChain();
     };
-  }, [showInstitutionModal, institutionForm.wallet_address]);
+  }, [showInstitutionModal, institutionForm.wallet_address, institutions]);
 
   useEffect(() => {
     setActiveTab(currentTab);
@@ -179,6 +307,8 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
           setAuthorityForm((prev) => ({ ...prev, institutionId: fetchedInsts[0].id }));
         }
       }
+
+      fetchOnChainState(fetchedInsts);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
@@ -220,32 +350,27 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     try {
       const { address } = await web3Service.connectWallet();
       const checksummed = ethers.getAddress(address);
-      setInstitutionForm((prev) => ({ ...prev, wallet_address: checksummed }));
+      setConnectedWallet(checksummed);
 
-      // Immediately run authoritative verification against the newly connected wallet
-      const verifResult = await web3Service.getInstitutionalWalletVerificationStatus(checksummed);
-      setLiveWalletVerification(verifResult);
+      const owner = await web3Service.getContractOwner().catch(() => '');
+      setContractOwner(owner);
 
-      if (verifResult.status === 'VERIFIED') {
+      const isOwner = owner && checksummed.toLowerCase() === owner.toLowerCase();
+
+      if (isOwner) {
         setFeedback({
           type: 'success',
-          message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected and verified on Hardhat blockchain!`,
+          message: `Platform Admin contract owner wallet (${checksummed.slice(0, 6)}...${checksummed.slice(-4)}) connected and verified on Hardhat blockchain!`,
         });
-      } else if (verifResult.status === 'VERIFICATION_UNAVAILABLE') {
+      } else {
         setFeedback({
           type: 'warning',
-          message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected in MetaMask, but live blockchain verification is unavailable (Hardhat node unreachable).`,
+          message: `Connected MetaMask wallet is ${checksummed.slice(0, 6)}...${checksummed.slice(-4)}. Note: Authorizing institutional issuer wallets requires the Smart Contract Owner wallet (${owner ? `${owner.slice(0, 6)}...${owner.slice(-4)}` : 'Contract Owner'}).`,
         });
-      } else if (verifResult.status === 'NETWORK_MISMATCH') {
-        setFeedback({
-          type: 'warning',
-          message: `Wallet ${checksummed.slice(0, 6)}...${checksummed.slice(-4)} connected, but MetaMask is on Chain ID ${verifResult.chainId} (Expected Hardhat 31337).`,
-        });
-      } else if (verifResult.status === 'WALLET_MISMATCH') {
-        setFeedback({
-          type: 'error',
-          message: `Connected wallet ${verifResult.connectedAddress?.slice(0, 6)}... does not match target address.`,
-        });
+      }
+
+      if (showInstitutionModal && institutionForm.wallet_address) {
+        checkLiveWallet(institutionForm.wallet_address);
       }
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
@@ -282,6 +407,14 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
 
       let normalizedDomain = institutionForm.email_domain.trim().toLowerCase();
       if (normalizedDomain.startsWith('@')) normalizedDomain = normalizedDomain.substring(1);
+
+      if (!normalizedDomain) {
+        throw new Error('Institution email domain is required (e.g. mu.edu.local).');
+      }
+      const domainRegex = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$/;
+      if (!domainRegex.test(normalizedDomain)) {
+        throw new Error('Enter a valid institutional email domain (e.g. mu.edu.local or tsec.edu.local). Single-word domains like "@mu" are invalid.');
+      }
 
       if (editingInstitution) {
         const res = await api.updateInstitution(editingInstitution.id, {
@@ -345,10 +478,10 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
   };
 
   const handleOpenAuthorityModal = () => {
-    setAuthorityEmailLocal('');
     setShowPassword(false);
     const firstInst = institutions[0];
     const firstInstDepts = departments.filter((d) => d.institution_id === firstInst?.id);
+    setAuthorityEmailLocal('registrar');
     setAuthorityForm({
       fullName: '',
       email: '',
@@ -366,15 +499,21 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
     setFeedback(null);
     try {
       const selectedInst = institutions.find((i) => i.id === authorityForm.institutionId);
-      const domain = selectedInst?.email_domain || 'nit.local';
-      const cleanLocal = authorityEmailLocal.trim().toLowerCase();
-      if (!cleanLocal) {
-        throw new Error('Please enter the local part of the email address.');
+      if (!selectedInst || !selectedInst.email_domain) {
+        throw new Error('The selected institution does not have a configured email domain. Please configure an email domain for this institution first.');
       }
-      const finalEmail = cleanLocal.includes('@') ? cleanLocal : `${cleanLocal}@${domain}`;
+      const domain = selectedInst.email_domain.trim().toLowerCase();
+      let cleanLocal = authorityEmailLocal.trim().toLowerCase();
+      if (cleanLocal.includes('@')) {
+        cleanLocal = cleanLocal.split('@')[0].trim();
+      }
+      if (!cleanLocal || !/^[a-zA-Z0-9._-]+$/.test(cleanLocal)) {
+        throw new Error('Enter a valid institutional email address.');
+      }
+      const finalEmail = `${cleanLocal}@${domain}`;
 
       const payload = {
-        fullName: authorityForm.fullName,
+        fullName: authorityForm.fullName.trim(),
         email: finalEmail,
         password: authorityForm.password,
         role: authorityForm.role,
@@ -690,6 +829,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                         <th className="p-4">Institution Name & Domain</th>
                         <th className="p-4">Unique Code</th>
                         <th className="p-4">Issuer Wallet</th>
+                        <th className="p-4">On-Chain Status</th>
                         <th className="p-4">Departments</th>
                         <th className="p-4">Users</th>
                         <th className="p-4 text-right">Actions</th>
@@ -720,22 +860,48 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                                 <span>{inst.wallet_address.slice(0, 6)}...{inst.wallet_address.slice(-4)}</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                                <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
                                 <span>Not configured</span>
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-4">
+                            {!inst.wallet_address ? (
+                              <span className="text-[11px] text-slate-400 italic">—</span>
+                            ) : institutionAuthMap[inst.id]?.isAuthorized ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200">
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                <span>Authorized</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200" title="This wallet has not yet been authorized on-chain by Platform Admin.">
+                                <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                <span>Not Authorized</span>
                               </span>
                             )}
                           </td>
                           <td className="p-4 text-slate-700 font-semibold">{inst.departments_count ?? '—'}</td>
                           <td className="p-4 text-slate-700 font-semibold">{inst.users_count ?? '—'}</td>
                           <td className="p-4 text-right">
-                            <button
-                              onClick={() => handleOpenEditInstitution(inst)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0B192C] hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              <span>Configure</span>
-                            </button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              {inst.wallet_address && !institutionAuthMap[inst.id]?.isAuthorized && (
+                                <button
+                                  onClick={() => handleOpenEditInstitution(inst)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 rounded border border-amber-300 transition-colors cursor-pointer"
+                                  title="Authorize this institution's registered issuer wallet on the smart contract"
+                                >
+                                  <ShieldCheck className="w-3 h-3 text-amber-700" />
+                                  <span>Authorize</span>
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleOpenEditInstitution(inst)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0B192C] hover:bg-slate-100 rounded border border-slate-300 transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Configure</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -757,13 +923,24 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                             Code: {inst.code} {inst.email_domain ? `• @${inst.email_domain}` : ''}
                           </div>
                         </div>
-                        <button
-                          onClick={() => handleOpenEditInstitution(inst)}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#0B192C] bg-slate-100 hover:bg-slate-200 rounded border border-slate-300 shrink-0 cursor-pointer"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                          <span>Configure</span>
-                        </button>
+                        <div className="flex items-center gap-1">
+                          {inst.wallet_address && !institutionAuthMap[inst.id]?.isAuthorized && (
+                            <button
+                              onClick={() => handleOpenEditInstitution(inst)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 rounded border border-amber-300 shrink-0 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3 h-3 text-amber-700" />
+                              <span>Authorize</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleOpenEditInstitution(inst)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#0B192C] bg-slate-100 hover:bg-slate-200 rounded border border-slate-300 shrink-0 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Configure</span>
+                          </button>
+                        </div>
                       </div>
 
                       <div className="p-2.5 rounded bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
@@ -774,7 +951,23 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                               {inst.wallet_address.slice(0, 6)}...{inst.wallet_address.slice(-4)}
                             </span>
                           ) : (
-                            <span className="text-[11px] font-semibold text-amber-700">Not configured</span>
+                            <span className="text-[11px] font-semibold text-slate-500">Not configured</span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400 text-[10px] font-bold uppercase">On-Chain Status:</span>
+                          {!inst.wallet_address ? (
+                            <span className="text-[11px] text-slate-400 italic">—</span>
+                          ) : institutionAuthMap[inst.id]?.isAuthorized ? (
+                            <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                              <span>Authorized</span>
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 text-amber-600" />
+                              <span>Not Authorized</span>
+                            </span>
                           )}
                         </div>
                         <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-200">
@@ -1230,7 +1423,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
               </div>
 
               {/* Institution Issuer Wallet Section */}
-              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="block font-bold text-[#0B192C] uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                     <Wallet className="w-4 h-4 text-purple-700" />
@@ -1259,7 +1452,7 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-purple-700 outline-none font-mono-crypto"
                 />
 
-                <div className="space-y-1.5 pt-1">
+                <div className="space-y-2 pt-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-slate-500 font-semibold">Registry Configuration:</span>
                     {institutionForm.wallet_address && ethers.isAddress(institutionForm.wallet_address.trim()) ? (
@@ -1278,28 +1471,168 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   </div>
 
                   {institutionForm.wallet_address && ethers.isAddress(institutionForm.wallet_address.trim()) && (
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-500 font-semibold">Live Blockchain Verification:</span>
-                      {liveWalletVerification.status === 'VERIFIED' ? (
-                        <span className="font-mono-crypto font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>✓ Live Verified (MetaMask connected on Hardhat)</span>
-                        </span>
-                      ) : liveWalletVerification.status === 'WALLET_MISMATCH' ? (
-                        <span className="font-mono-crypto font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 flex items-center gap-1" title={liveWalletVerification.message}>
-                          <AlertTriangle className="w-3 h-3 text-rose-600" />
-                          <span>✕ Wallet Mismatch (Connected: {liveWalletVerification.connectedAddress?.slice(0, 6)}...{liveWalletVerification.connectedAddress?.slice(-4)})</span>
-                        </span>
-                      ) : liveWalletVerification.status === 'NETWORK_MISMATCH' ? (
-                        <span className="font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 flex items-center gap-1" title={liveWalletVerification.message}>
-                          <AlertTriangle className="w-3 h-3 text-amber-600" />
-                          <span>Wrong Network (Chain ID {liveWalletVerification.chainId} ≠ 31337)</span>
-                        </span>
-                      ) : (
-                        <span className="font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 flex items-center gap-1" title={liveWalletVerification.message}>
-                          <span>Live verification inactive (Node unreachable or wallet disconnected)</span>
-                        </span>
-                      )}
+                    <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                      {/* Live Blockchain Authorization Card */}
+                      <div className="p-3 rounded bg-white border border-slate-200 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                          <span className="font-bold text-[#0B192C] flex items-center gap-1.5">
+                            <ShieldCheck className="w-4 h-4 text-purple-700" />
+                            <span>Blockchain Issuer Authorization</span>
+                          </span>
+                          {liveWalletVerification.isAuthorizedIssuer ? (
+                            <span className="font-mono-crypto font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>✓ Authorized Issuer</span>
+                            </span>
+                          ) : (
+                            <span className="font-mono-crypto font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 flex items-center gap-1">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                              <span>⚠ Pending Platform Authorization</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Addresses Grid */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                          <div className="p-2.5 rounded bg-slate-50 border border-slate-200 min-w-0">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-slate-500 font-bold uppercase text-[9px] tracking-wider">Target Issuer Wallet</span>
+                              {institutionForm.wallet_address && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(institutionForm.wallet_address);
+                                    showToast({ type: 'info', message: 'Target wallet address copied to clipboard.' });
+                                  }}
+                                  className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                                  title="Copy Target Wallet Address"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                            <div
+                              className="font-mono-crypto font-bold text-slate-900 truncate"
+                              title={institutionForm.wallet_address}
+                            >
+                              {institutionForm.wallet_address ? `${institutionForm.wallet_address.slice(0, 6)}...${institutionForm.wallet_address.slice(-4)}` : 'Not configured'}
+                            </div>
+                          </div>
+
+                          <div className="p-2.5 rounded bg-slate-50 border border-slate-200 min-w-0">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-slate-500 font-bold uppercase text-[9px] tracking-wider">Smart Contract Owner</span>
+                              {contractOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(contractOwner);
+                                    showToast({ type: 'info', message: 'Contract owner address copied to clipboard.' });
+                                  }}
+                                  className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                                  title="Copy Contract Owner Address"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                            <div
+                              className="font-mono-crypto font-bold text-purple-950 truncate"
+                              title={contractOwner || 'Reading from contract...'}
+                            >
+                              {contractOwner ? `${contractOwner.slice(0, 6)}...${contractOwner.slice(-4)}` : 'Reading on-chain...'}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Platform Owner Wallet Check & Action */}
+                        <div className="space-y-2 pt-1 border-t border-slate-100">
+                          <div className="flex items-center justify-between text-[11px] min-w-0">
+                            <span className="text-slate-500 font-semibold shrink-0">Connected MetaMask Account:</span>
+                            <span className="font-mono-crypto font-semibold text-slate-800 truncate ml-2" title={connectedWallet}>
+                              {connectedWallet ? `${connectedWallet.slice(0, 6)}...${connectedWallet.slice(-4)}` : 'Disconnected'}
+                            </span>
+                          </div>
+
+                          {!connectedWallet ? (
+                            <div className="flex items-center justify-between p-2 rounded bg-slate-50 border border-slate-200">
+                              <span className="text-slate-600 text-[11px]">Connect contract owner wallet to authorize on-chain:</span>
+                              <button
+                                type="button"
+                                onClick={handleConnectWallet}
+                                disabled={walletConnecting}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-white bg-purple-700 hover:bg-purple-800 rounded shadow-xs cursor-pointer"
+                              >
+                                {walletConnecting ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Wallet className="w-3 h-3" />}
+                                <span>Connect Owner Wallet</span>
+                              </button>
+                            </div>
+                          ) : isOwnerVerified ? (
+                            <div className="p-2.5 rounded bg-emerald-50/70 border border-emerald-200 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="inline-flex items-center gap-1 text-emerald-900 text-[11px] font-bold">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>✓ Platform owner wallet verified</span>
+                                </span>
+
+                                {liveWalletVerification.isAuthorizedIssuer ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-100 rounded border border-emerald-300 opacity-90 cursor-default"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>Authorized</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAuthorizeIssuer(institutionForm.wallet_address)}
+                                    disabled={authorizingWallet}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    {authorizingWallet ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                                    <span>Authorize Issuer On-Chain</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              {liveWalletVerification.isAuthorizedIssuer && (
+                                <p className="text-emerald-800 text-[11px]">
+                                  This institution wallet is officially authorized on the CertiChain smart contract and ready for credential issuance.
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-xs space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-rose-800 font-bold text-[11px]">
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                <span>Wrong Wallet for Platform Authorization</span>
+                              </div>
+                              <p className="text-slate-600 text-[11px] leading-relaxed">
+                                Authorization must be performed using the CertiChain smart-contract owner wallet.
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-mono-crypto bg-white p-2 rounded border border-rose-200 min-w-0">
+                                <div className="min-w-0 overflow-hidden">
+                                  <span className="text-slate-500 block font-sans font-semibold text-[9px] uppercase tracking-wider mb-0.5">Connected Wallet</span>
+                                  <div className="font-bold text-rose-900 truncate" title={connectedWallet}>
+                                    {connectedWallet ? `${connectedWallet.slice(0, 6)}...${connectedWallet.slice(-4)}` : 'None'}
+                                  </div>
+                                </div>
+                                <div className="min-w-0 overflow-hidden">
+                                  <span className="text-slate-500 block font-sans font-semibold text-[9px] uppercase tracking-wider mb-0.5">Required Contract Owner</span>
+                                  <div className="font-bold text-emerald-900 truncate" title={contractOwner}>
+                                    {contractOwner ? `${contractOwner.slice(0, 6)}...${contractOwner.slice(-4)}` : 'None'}
+                                  </div>
+                                </div>
+                              </div>
+                              <p className="text-amber-800 text-[11px] font-medium pt-0.5">
+                                Switch to the contract owner account in MetaMask and click Connect & Verify again.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1510,11 +1843,15 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                   onChange={(e) => {
                     const newInstId = e.target.value;
                     const instDepts = departments.filter((d) => d.institution_id === newInstId);
+                    const newDeptId = instDepts[0]?.id || '';
                     setAuthorityForm({
                       ...authorityForm,
                       institutionId: newInstId,
-                      departmentId: instDepts[0]?.id || '',
+                      departmentId: newDeptId,
                     });
+                    if (authorityForm.role === 'DEPARTMENT_OFFICER' && instDepts[0]?.code) {
+                      setAuthorityEmailLocal('officer.' + instDepts[0].code.toLowerCase());
+                    }
                   }}
                   className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none bg-white font-semibold text-slate-800"
                 >
@@ -1530,19 +1867,42 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                 <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Institutional Email <span className="text-rose-600">*</span>
                 </label>
-                <div className="flex items-center">
-                  <input
-                    required
-                    type="text"
-                    value={authorityEmailLocal}
-                    onChange={(e) => setAuthorityEmailLocal(e.target.value)}
-                    placeholder="e.g. registrar or officer.cse"
-                    className="w-full px-3 py-2 text-xs rounded-l border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
-                  />
-                  <span className="px-3 py-2 bg-slate-100 border border-l-0 border-slate-300 text-slate-600 font-mono-crypto text-xs rounded-r shrink-0">
-                    @{institutions.find((i) => i.id === authorityForm.institutionId)?.email_domain || 'nit.local'}
-                  </span>
-                </div>
+                {(() => {
+                  const selectedInst = institutions.find((i) => i.id === authorityForm.institutionId);
+                  const instDomain = selectedInst?.email_domain;
+                  if (!instDomain) {
+                    return (
+                      <div className="p-2.5 rounded bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                        ⚠ The selected institution has no configured email domain. Configure an email domain for this institution first.
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="space-y-1">
+                      <div className="flex items-center">
+                        <input
+                          required
+                          type="text"
+                          value={authorityEmailLocal}
+                          onChange={(e) => setAuthorityEmailLocal(e.target.value)}
+                          placeholder={authorityForm.role === 'INSTITUTION_ADMIN' ? 'registrar' : 'officer.cse'}
+                          className="w-full px-3 py-2 text-xs rounded-l border border-slate-300 focus:border-[#0B192C] outline-none font-mono-crypto"
+                        />
+                        <span className="px-3 py-2 bg-slate-100 border border-l-0 border-slate-300 text-slate-700 font-mono-crypto text-xs rounded-r shrink-0">
+                          @{instDomain}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-mono-crypto">
+                        Full email:{' '}
+                        <span className="font-bold text-[#0B192C]">
+                          {authorityEmailLocal.trim().toLowerCase()
+                            ? `${authorityEmailLocal.trim().toLowerCase().split('@')[0]}@${instDomain}`
+                            : `—@${instDomain}`}
+                        </span>
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div>
@@ -1576,7 +1936,16 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                 <select
                   required
                   value={authorityForm.role}
-                  onChange={(e) => setAuthorityForm({ ...authorityForm, role: e.target.value })}
+                  onChange={(e) => {
+                    const newRole = e.target.value;
+                    setAuthorityForm({ ...authorityForm, role: newRole });
+                    if (newRole === 'INSTITUTION_ADMIN') {
+                      setAuthorityEmailLocal('registrar');
+                    } else if (newRole === 'DEPARTMENT_OFFICER') {
+                      const dept = deptsForSelectedInst.find((d) => d.id === authorityForm.departmentId) || deptsForSelectedInst[0];
+                      setAuthorityEmailLocal(dept?.code ? `officer.${dept.code.toLowerCase()}` : 'officer.cse');
+                    }
+                  }}
                   className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none bg-white font-semibold text-slate-800"
                 >
                   <option value="INSTITUTION_ADMIN">Institution Administrator / Registrar (All Depts)</option>
@@ -1593,7 +1962,14 @@ export const PlatformAdminPortal = ({ user, currentTab = 'institutions' }) => {
                     <select
                       required
                       value={authorityForm.departmentId}
-                      onChange={(e) => setAuthorityForm({ ...authorityForm, departmentId: e.target.value })}
+                      onChange={(e) => {
+                        const newDeptId = e.target.value;
+                        setAuthorityForm({ ...authorityForm, departmentId: newDeptId });
+                        const dept = deptsForSelectedInst.find((d) => d.id === newDeptId);
+                        if (dept?.code) {
+                          setAuthorityEmailLocal(`officer.${dept.code.toLowerCase()}`);
+                        }
+                      }}
                       className="w-full px-3.5 py-2 text-xs rounded border border-slate-300 focus:border-[#0B192C] outline-none bg-white font-semibold text-slate-800"
                     >
                       {deptsForSelectedInst.map((d) => (

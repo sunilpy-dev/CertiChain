@@ -329,7 +329,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                 </span>
                 <span className="text-xs text-slate-400">•</span>
                 <span className="text-xs text-slate-500 truncate max-w-[200px] sm:max-w-none">
-                  {profile?.institutionName || 'National Institute of Technology'}
+                  {profile?.institutionName || user?.institutionName || 'Institutional Academic Workspace'}
                 </span>
               </div>
               <h1 className="font-serif-academic text-2xl sm:text-3xl font-bold text-[#0B192C] tracking-tight">
@@ -640,7 +640,7 @@ export const StudentPortal = ({ user, currentTab = 'portfolio', onSelectTab }) =
                   <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
                   <div className="text-[11px] leading-relaxed">
                     <span className="font-bold text-[#0B192C]">Authoritative Institutional Data:</span>{' '}
-                    All student academic fields above are verified by the National Institute of Technology and protected from direct mutation. Certificate issuance will permanently snapshot these credentials.
+                    All student academic fields above are verified by {profile?.institutionName || user?.institutionName || 'the institution'} and protected from direct mutation. Certificate issuance will permanently snapshot these credentials.
                   </div>
                 </div>
               </div>

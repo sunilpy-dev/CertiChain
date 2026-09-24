@@ -25,6 +25,34 @@ describe("CertiChain Smart Contract", function () {
     expect(await certichain.authorizedIssuers(issuer.address)).to.be.true;
   });
 
+  it("Should revert if attempting to authorize an already-authorized issuer", async function () {
+    await certichain.authorizeIssuer(issuer.address);
+    await expect(
+      certichain.authorizeIssuer(issuer.address)
+    ).to.be.revertedWith("CertiChain: Already authorized");
+  });
+
+  it("Should reject non-owner from authorizing an issuer", async function () {
+    await expect(
+      certichain.connect(unauthorized).authorizeIssuer(issuer.address)
+    ).to.be.revertedWithCustomError(certichain, "OwnableUnauthorizedAccount");
+  });
+
+  it("Should maintain multi-tenant isolation (authorizing Institution A does not authorize Institution B)", async function () {
+    const [_, instA, instB] = await ethers.getSigners();
+    await certichain.authorizeIssuer(instA.address);
+
+    expect(await certichain.authorizedIssuers(instA.address)).to.be.true;
+    expect(await certichain.authorizedIssuers(instB.address)).to.be.false;
+  });
+
+  it("Should prevent an institution from self-authorizing", async function () {
+    const [_, instA] = await ethers.getSigners();
+    await expect(
+      certichain.connect(instA).authorizeIssuer(instA.address)
+    ).to.be.revertedWithCustomError(certichain, "OwnableUnauthorizedAccount");
+  });
+
   it("Should allow authorized issuer to issue certificate", async function () {
     await certichain.authorizeIssuer(issuer.address);
 

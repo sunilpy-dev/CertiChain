@@ -218,7 +218,12 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
         return;
       }
 
-      const institutionDomain = user?.institutionEmailDomain || (user?.email && user.email.includes('@') ? user.email.split('@')[1] : 'nit.local');
+      const institutionDomain = user?.institutionEmailDomain || (user?.email && user.email.includes('@') && user.email.split('@')[1].includes('.') ? user.email.split('@')[1] : '');
+      if (!institutionDomain) {
+        setFeedback({ type: 'error', message: 'No authoritative email domain configured for this institution.' });
+        setProvisioningLoading(false);
+        return;
+      }
       const studentDomain = `student.${institutionDomain}`;
       const fullEmail = `${cleanLocal}@${studentDomain}`.toLowerCase();
 
@@ -1140,7 +1145,7 @@ export const DepartmentOfficerPortal = ({ user, currentTab = 'queue' }) => {
                       className="w-full px-3.5 py-2 text-xs outline-none bg-transparent font-mono-crypto"
                     />
                     <span className="px-2.5 py-2 bg-slate-100 text-slate-600 font-mono-crypto text-xs border-l border-slate-200 select-none whitespace-nowrap">
-                      @{`student.${user?.institutionEmailDomain || (user?.email && user.email.includes('@') ? user.email.split('@')[1] : 'nit.local')}`}
+                      @{`student.${user?.institutionEmailDomain || (user?.email && user.email.includes('@') && user.email.split('@')[1].includes('.') ? user.email.split('@')[1] : 'institution.edu')}`}
                     </span>
                   </div>
                 </div>
