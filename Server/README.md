@@ -79,4 +79,4 @@ Run the complete 13-suite automated backend integration test suite:
 ```bash
 npm test
 ```
-Runs 228 automated tests covering authentication, RBAC, request workflows, academic corrections, PDF generation, blockchain transactions, and forensic document inspection.
+Runs 232 automated tests covering authentication, RBAC, request workflows, academic corrections, PDF generation, blockchain transactions, and forensic document inspection.

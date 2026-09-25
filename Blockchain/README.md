@@ -62,4 +62,13 @@ Run the automated smart contract test suite:
 ```bash
 npx hardhat test
 ```
-Verifies owner authorization, authorized issuance, unauthorized caller reversion (`UnauthorizedIssuer()`), and authorized revocation.
+Executes 8 comprehensive smart contract tests (100% passing, 0 failures):
+1. Contract owner can authorize a new issuer (`IssuerAuthorized` event emitted, `authorizedIssuers` mapping set to `true`).
+2. Duplicate authorization attempts revert with `"CertiChain: Already authorized"`.
+3. Non-owner accounts cannot authorize issuers (`OwnableUnauthorizedAccount` custom error).
+4. Multi-tenant isolation: authorizing Institution A does not authorize Institution B.
+5. Institutions cannot self-authorize.
+6. Authorized issuer can issue certificates (`CertificateIssued` event emitted, record stored with status `ISSUED`).
+7. Unauthorized wallets are rejected when attempting issuance (`"CertiChain: Caller is not an authorized issuer"`).
+8. Authorized issuer can revoke certificates (`CertificateRevoked` event emitted, status updated to `REVOKED`, `revokedAt > 0`).
+

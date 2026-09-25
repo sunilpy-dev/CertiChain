@@ -193,7 +193,7 @@ CertiChain/
 │   │   ├── services/        # Business logic, PDF generator & blockchain verifier
 │   │   └── server.js        # Express server entry point
 │   ├── storage/             # Off-chain PDF storage directory
-│   ├── test/                # 13 backend integration test suites (228 tests)
+│   ├── test/                # 13 backend integration test suites (232 tests)
 │   └── package.json
 │
 ├── Database/                # PostgreSQL schema definitions and seed data
@@ -346,7 +346,7 @@ All default seeded development accounts use the password: `Password@123`
 cd Blockchain
 npx hardhat test
 
-# 2. Run Backend Integration Test Suite (13 Suites / 228 Tests)
+# 2. Run Backend Integration Test Suite (13 Suites / 232 Tests)
 cd ../Server
 npm test
 
