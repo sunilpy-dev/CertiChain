@@ -357,6 +357,20 @@ npm run build
 
 ---
 
+## 👨‍💻 Team
+
+Final Year Project Team
+
+- **Ahmed Ansari**  
+🎓 Engineering Student | 💻 Technical Game Dev Enthusiast | ⚛️ Quantum ML Explorer  
+📫 Connect: [GitHub Profile](https://github.com/PlatinumManX)
+
+- Sarthak
+- Sunil
+- Yash
+
+---
+
 ## License
 
 This project is developed as an academic engineering project for verifiable digital credentials.
